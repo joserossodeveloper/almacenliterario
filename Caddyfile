@@ -1,4 +1,10 @@
-{$DOMINIO} {
+{
+	servers {
+		trusted_proxies static {$PROXIES_FIABLES}
+	}
+}
+
+{$SITIO} {
 	encode gzip
 	handle_path /media/* {
 		root * /datos/media
@@ -6,6 +12,8 @@
 		file_server
 	}
 	handle {
-		reverse_proxy web:8000
+		reverse_proxy web:8000 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 }

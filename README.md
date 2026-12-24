@@ -29,16 +29,22 @@ Pruebas: `DEBUG=1 python manage.py test --parallel`.
 
 ## Publicarlo
 
-En un servidor con Docker y el dominio apuntando a él:
+En un servidor Ubuntu o Debian, con el dominio (o subdominio) apuntando a su IP:
 
 ```bash
-git clone https://github.com/joserossodeveloper/almacenliterario && cd almacenliterario
-cp .env.ejemplo .env             # y rellénalo
-docker compose up -d --build
-docker compose exec web python manage.py createsuperuser
+curl -fsSLO https://raw.githubusercontent.com/joserossodeveloper/almacenliterario/main/instalar.sh
+sudo bash instalar.sh
 ```
 
-Caddy saca el certificado HTTPS. 
+Pregunta el dominio, instala Docker si falta, crea las claves y te pide un usuario administrador.
+Si el servidor ya tiene webs con nginx, añade esta al lado sin tocar las demás. Se puede repetir
+sin perder nada. Queda en `/opt/almacenliterario`; los comandos `docker compose` van desde ahí.
+
+Cuando HTTPS lleve unos días bien, añade `HSTS_SEGUNDOS=31536000` al `.env`.
+
+**Cambiar de dominio:** apunta el nuevo a la IP y ejecuta
+`sudo bash instalar.sh nuevo-dominio.com`.
+
 ### Copias de seguridad
 
 Cada día se guarda una en la carpeta `copias/` (las 14 últimas). Descárgalas de vez en cuando:
@@ -74,7 +80,7 @@ Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
 
 ## Actualizar a una versión nueva
 
-En el servidor: `git pull && docker compose up -d --build`. En tu PC sin Git, copia los archivos
+En el servidor: `cd /opt/almacenliterario && sudo git pull && sudo docker compose up -d --build`. En tu PC sin Git, copia los archivos
 nuevos encima (tu `db.sqlite3`, `media/` y `.env` no se tocan) y arranca como
 siempre: la base de datos se pone al día sola.
 

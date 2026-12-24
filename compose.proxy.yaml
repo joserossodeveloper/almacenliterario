@@ -1,0 +1,8 @@
+# Para un servidor que ya tiene otra web: no ocupa los puertos 80 y 443.
+# Lo activa instalar.sh; el nginx del servidor le pasa las visitas.
+services:
+  caddy:
+    ports: !override ["127.0.0.1:${PUERTO_INTERNO:-8090}:80"]
+    environment:
+      SITIO: http://${DOMINIO}
+      PROXIES_FIABLES: private_ranges
