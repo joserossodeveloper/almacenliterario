@@ -40,7 +40,7 @@ class Paginas(TestCase):
 
     def rutas(self):
         n = Novela.objects.first()
-        fijas = ["inicio", "explorar", "clasificacion", "grupos", "listas", "aviso", "privacidad",
+        fijas = ["inicio", "generos", "manifiesto", "explorar", "clasificacion", "grupos", "listas", "aviso", "privacidad",
                  "condiciones", "derechos", "robots", "sitemap"]
         yield from (reverse(r) for r in fijas)
         yield from (reverse("clasificacion_periodo", args=[p]) for p in ("mes", "siempre", "nota"))
@@ -233,6 +233,38 @@ class Envios(Base):
                          {"action": "publicar", "_selected_action": [l.pk]})
         self.n.refresh_from_db()
         self.assertEqual(self.n.ultimo_capitulo, 4)
+
+    def test_capitulos_en_bloque(self):
+        url = reverse("proponer_capitulo", args=[self.n.slug])
+        d = {"grupo": self.grupo.pk, "capitulo": "2", "hasta": "60", "url": "https://example.com/c-{n}"}
+        self.client.force_login(self.ana)
+        self.assertNotIn("hasta", self.client.get(url).context["form"].fields)
+        self.client.force_login(self.jefa)
+        self.assertContains(self.client.post(url, {**d, "url": "https://example.com/x"}), "Falta {n}")
+        self.assertContains(self.client.post(url, {**d, "hasta": "9000"}), "como máximo")
+        self.assertRedirects(self.client.post(url, d), self.n.get_absolute_url())
+        self.n.refresh_from_db()
+        self.assertEqual((self.n.num_lanzamientos, self.n.ultimo_capitulo), (60, 60))  # 2 y 3 ya estaban
+        self.assertEqual(Lanzamiento.objects.get(capitulo=17).url, "https://example.com/c-17")
+        self.assertEqual(len(self.client.get("/").context["pagina"]), 4)
+
+    def test_portada_se_reduce(self):
+        import io
+        import tempfile
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+        b = io.BytesIO()
+        Image.new("RGB", (1600, 2400), "red").save(b, "JPEG")
+        self.client.force_login(self.ana)
+        with tempfile.TemporaryDirectory() as d, override_settings(MEDIA_ROOT=d):
+            self.client.post(reverse("proponer_novela"), self.datos(
+                portada=SimpleUploadedFile("IMG 1.jpg", b.getvalue(), "image/jpeg")))
+            n = Novela.objects.get(titulo="Nueva")
+            self.assertTrue(n.portada.name.endswith(".webp"))
+            self.assertEqual((n.portada.width, n.portada.height), (600, 900))
+            nombre = n.portada.name
+            n.save()
+            self.assertEqual(Novela.objects.get(pk=n.pk).portada.name, nombre)
 
     def test_enlace_peligroso(self):
         self.client.force_login(self.jefa)

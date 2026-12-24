@@ -5,6 +5,14 @@ estante personal, reseñas, listas, clasificación y publicidad. Hecho con Djang
 
 ## Probarlo en tu PC
 
+Con [Python](https://www.python.org/downloads/) 3.10 o posterior instalado, desde esta carpeta:
+
+```bash
+python probar.py
+```
+
+Instala todo, crea novelas de ejemplo y te pide un usuario administrador. O paso a paso:
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate        # en Windows: .venv\Scripts\activate
@@ -36,6 +44,9 @@ Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
 
 - **Revisar envíos:** el número junto a «Trastienda» cuenta lo pendiente. En cada listado,
   filtra por «Pendiente», selecciona y usa «Publicar» o «Rechazar».
+- **Cargar una novela con muchos capítulos:** en «Añadir capítulo», rellena «Hasta el capítulo» y
+  pon `{n}` en el enlace donde va el número. Se crean todos y en Novedades solo sale el último.
+  La opción aparece para el equipo y los colaboradores de confianza.
 - **Colaboradores:** marca «colaborador de confianza» en un usuario y lo que envíe se publica solo.
 - **Anuncios:** Trastienda → Anuncios (solo superusuarios). Espacios: cabecera, lateral, listado
   y ficha. No salen en fichas para adultos, ni a quien tiene activado el contenido adulto o

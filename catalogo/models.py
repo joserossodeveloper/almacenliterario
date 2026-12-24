@@ -1,7 +1,9 @@
+import io
 import re
 import unicodedata
 
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.exceptions import ValidationError
 from django.core.validators import (
     FileExtensionValidator, MaxValueValidator, MinValueValidator, URLValidator,
@@ -10,6 +12,7 @@ from django.db import models
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
+from PIL import Image, ImageOps
 
 solo_web = URLValidator(schemes=["http", "https"])
 
@@ -31,6 +34,16 @@ def slug_libre(modelo, texto, pk=None):
 def peso_portada(archivo):
     if archivo.size > 3 * 1024 * 1024:
         raise ValidationError("La portada no puede pesar más de 3 MB.")
+
+
+def reducir_portada(archivo):
+    """WebP de 600 px de ancho como mucho: una foto de 3 MB queda en unos 60 KB."""
+    archivo.seek(0)
+    imagen = ImageOps.exif_transpose(Image.open(archivo)).convert("RGB")
+    imagen.thumbnail((600, 1200))
+    salida = io.BytesIO()
+    imagen.save(salida, "WEBP", quality=82)
+    return ContentFile(salida.getvalue())
 
 
 class ConSlug(models.Model):
@@ -200,6 +213,12 @@ class Novela(ConSlug, Moderado):
     def get_absolute_url(self):
         return reverse("novela", args=[self.slug])
 
+    def save(self, *args, **kwargs):
+        if self.portada and not self.portada._committed:  # recién subida
+            self.slug = self.slug or slug_libre(Novela, self.titulo, self.pk)
+            self.portada.save(f"{self.slug[:80]}.webp", reducir_portada(self.portada), save=False)
+        super().save(*args, **kwargs)
+
     @property
     def lista_otros_titulos(self):
         return [t.strip() for t in self.otros_titulos.splitlines() if t.strip()]
@@ -255,6 +274,8 @@ class Lanzamiento(Moderado):
     )
     url = models.URLField("enlace", max_length=500, validators=[solo_web])
     fecha = models.DateTimeField(default=timezone.now, db_index=True)
+    en_novedades = models.BooleanField(
+        "mostrar en Novedades", default=True, help_text="Desmárcalo en capítulos antiguos.")
     clics = models.PositiveIntegerField(editable=False, default=0)
 
     objects = LanzamientoQuerySet.as_manager()

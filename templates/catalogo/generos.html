@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block titulo %}Géneros y etiquetas · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<h1>Géneros y etiquetas</h1>
+<ul class="indice">{% for g in generos %}<li><a href="{{ g.get_absolute_url }}">{{ g }}</a> <small>{{ g.n }}</small><p>{{ g.descripcion }}</p></li>{% endfor %}</ul>
+{% if etiquetas %}<h2>Etiquetas</h2><ul class="nube">{% for e in etiquetas %}<li><a href="{{ e.get_absolute_url }}">{{ e }}</a> <small>{{ e.n }}</small></li>{% endfor %}</ul>{% endif %}{% endblock %}

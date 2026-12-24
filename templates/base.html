@@ -9,6 +9,9 @@
 <meta property="og:site_name" content="{{ NOMBRE_SITIO }}">
 {% block og %}{% endblock %}
 <link rel="icon" href="{% static 'icono.svg' %}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{% static 'icono-192.png' %}">
+<link rel="manifest" href="{% url 'manifiesto' %}">
+<meta name="theme-color" content="#0d5743">
 <link rel="preload" href="{% static 'fuentes/hanken-grotesk-latin-wght-normal.woff2' %}" as="font" type="font/woff2" crossorigin>
 <script>try{var t=localStorage.getItem("tema");if(t)document.documentElement.dataset.tema=t}catch(e){}</script>
 <link rel="stylesheet" href="{% static 'estilo.css' %}">
@@ -37,6 +40,7 @@
     {% with u=request.resolver_match.url_name %}
     <a href="{% url 'inicio' %}"{% if u == 'inicio' %} aria-current="page"{% endif %}>Novedades</a>
     <a href="{% url 'explorar' %}"{% if u == 'explorar' %} aria-current="page"{% endif %}>Explorar</a>
+    <a href="{% url 'generos' %}"{% if u == 'generos' or u == 'genero' or u == 'etiqueta' %} aria-current="page"{% endif %}>Géneros</a>
     <a href="{% url 'clasificacion' %}"{% if 'clasificacion' in u %} aria-current="page"{% endif %}>Clasificación</a>
     <a href="{% url 'listas' %}"{% if u == 'listas' %} aria-current="page"{% endif %}>Listas</a>
     <a href="{% url 'grupos' %}"{% if u == 'grupos' %} aria-current="page"{% endif %}>Grupos</a>

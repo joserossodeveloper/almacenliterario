@@ -53,7 +53,7 @@ class NovelaAdmin(ModeradoAdmin):
 @admin.register(Lanzamiento)
 class LanzamientoAdmin(ModeradoAdmin):
     list_display = ["__str__", "grupo", "revision", "enlace", "fecha", "clics", "enviado_por"]
-    list_filter = ["revision", "grupo"]
+    list_filter = ["revision", "en_novedades", "grupo"]
     list_select_related = ["novela", "grupo", "enviado_por"]
     search_fields = ["novela__titulo", "grupo__nombre", "url"]
     autocomplete_fields = ["novela", "grupo"]

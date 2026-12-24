@@ -8,6 +8,8 @@ from .models import (
     Resena, normalizar,
 )
 
+from .servicios import recalcular_lanzamientos
+
 
 class Trampa(forms.Form):
     """Campo invisible: una persona no lo ve, un robot lo rellena."""
@@ -95,21 +97,56 @@ class LanzamientoForm(Trampa, forms.ModelForm):
     class Meta:
         model = Lanzamiento
         fields = ["grupo", "volumen", "capitulo", "detalle", "url"]
+        help_texts = {"capitulo": "Numeración seguida, sin volver a 1 en cada volumen."}
 
-    def __init__(self, *args, novela, **kwargs):
+    MAXIMO = 500
+    hasta = forms.IntegerField(
+        label="Hasta el capítulo", required=False, min_value=1,
+        help_text="Para añadir varios de golpe: del capítulo de arriba hasta este. En el enlace, "
+        "escribe {n} donde va el número: https://ejemplo.com/novela/capitulo-{n}. "
+        "En Novedades solo saldrá el último.")
+
+    def __init__(self, *args, novela, en_bloque=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.instance.novela = novela
+        if not en_bloque:
+            del self.fields["hasta"]
         self.fields["grupo"].queryset = Grupo.objects.filter(revision="publicado")
         self.fields["grupo"].empty_label = "Sin grupo"
 
     def clean(self):
         d = super().clean()
+        if d.get("hasta") and "capitulo" in d:
+            desde = d["capitulo"]
+            if desde != int(desde) or not 0 < d["hasta"] - desde < self.MAXIMO:
+                self.add_error("hasta", f"Tiene que ser mayor que el capítulo inicial, sin "
+                                        f"decimales y con {self.MAXIMO} capítulos como máximo.")
+            if "{n}" not in d.get("url", "{n}"):
+                self.add_error("url", "Falta {n} en el lugar del número de capítulo.")
+            return d
         if "capitulo" in d and Lanzamiento.objects.filter(
             novela=self.instance.novela, grupo=d.get("grupo"), volumen=d.get("volumen"),
             capitulo=d["capitulo"], detalle__iexact=d.get("detalle", ""),
         ).exclude(revision=Moderado.Revision.RECHAZADO).exists():
             raise ValidationError("Ese capítulo de ese grupo ya está añadido o esperando revisión.")
         return d
+
+
+    def save(self, commit=True):
+        hasta = self.cleaned_data.get("hasta")
+        if not hasta:
+            return super().save(commit)
+        base = self.instance
+        misma = {"novela": base.novela, "grupo": base.grupo, "volumen": base.volumen}
+        ya = set(Lanzamiento.objects.filter(**misma, detalle=base.detalle).exclude(
+            revision=Moderado.Revision.RECHAZADO).values_list("capitulo", flat=True))
+        Lanzamiento.objects.bulk_create([
+            Lanzamiento(**misma, capitulo=n, detalle=base.detalle, url=base.url.replace("{n}", str(n)),
+                        fecha=base.fecha, revision=base.revision, enviado_por=base.enviado_por,
+                        en_novedades=n == hasta)
+            for n in range(int(base.capitulo), hasta + 1) if n not in ya])
+        recalcular_lanzamientos(base.novela_id)  # bulk_create no avisa a las señales
+        return base
 
 
 class ResenaForm(forms.ModelForm):

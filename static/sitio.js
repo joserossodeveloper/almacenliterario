@@ -72,3 +72,9 @@
     caja.form.addEventListener("focusout", (e) => { if (!caja.form.contains(e.relatedTarget)) ocultar(); });
   }
 })();
+
+// En el móvil el menú se desliza: que se vea la sección actual.
+{
+  const nav = document.querySelector(".pasillos"), a = nav?.querySelector("[aria-current]");
+  if (a) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+}

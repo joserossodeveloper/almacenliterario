@@ -1,2 +1,2 @@
-{% if anuncio %}<aside class="anuncio anuncio-{{ espacio }}" aria-label="Publicidad"><small>Publicidad</small>{{ anuncio.codigo|safe }}</aside>
-{% elif hueco %}<aside class="anuncio anuncio-{{ espacio }} hueco" aria-label="Publicidad"><small>Espacio publicitario: {{ espacio }}</small></aside>{% endif %}
+{% if anuncio %}<div class="anuncio anuncio-{{ espacio }}"><small>Publicidad</small>{{ anuncio.codigo|safe }}</div>
+{% elif hueco %}<div class="anuncio anuncio-{{ espacio }} hueco"><small>Espacio publicitario: {{ espacio }}</small></div>{% endif %}

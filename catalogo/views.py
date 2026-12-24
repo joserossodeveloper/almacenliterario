@@ -8,6 +8,7 @@ from django.core.paginator import Paginator
 from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.templatetags.static import static
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
@@ -70,7 +71,8 @@ def publicada_o_404(slug):
 
 def inicio(request):
     solo_mias = request.GET.get("mias") == "1" and request.user.is_authenticated
-    qs = Lanzamiento.objects.visibles(request.user).select_related("novela", "grupo")
+    qs = Lanzamiento.objects.visibles(request.user).filter(
+        en_novedades=True).select_related("novela", "grupo")
     if solo_mias:
         qs = qs.filter(novela__in=request.user.entradas.exclude(estado="dejada").values("novela"))
     base = Novela.objects.visibles(request.user)
@@ -160,6 +162,14 @@ def clasificacion(request, periodo="semana"):
     return render(request, "catalogo/clasificacion.html", {
         "pagina": paginar(request, qs, 25), "periodo": periodo,
         "periodos": [(k, v[0]) for k, v in PERIODOS.items()],
+    })
+
+
+def generos(request):
+    visibles = Count("novelas", filter=Q(novelas__in=Novela.objects.visibles(request.user)))
+    return render(request, "catalogo/generos.html", {
+        "generos": Genero.objects.annotate(n=visibles),
+        "etiquetas": Etiqueta.objects.annotate(n=visibles).filter(n__gt=0).order_by("nombre"),
     })
 
 
@@ -468,7 +478,8 @@ def proponer_grupo(request):
 def proponer_capitulo(request, slug):
     n = publicada_o_404(slug)
     return _enviar(
-        request, LanzamientoForm(request.POST or None, novela=n), f"Añadir capítulo de {n}",
+        request, LanzamientoForm(
+            request.POST or None, novela=n, en_bloque=request.user.publica_directo), f"Añadir capítulo de {n}",
         "Enlaza a la página del grupo o a la publicación oficial, nunca a copias.",
         "Enviar capítulo", n.get_absolute_url(), al_publicar=n)
 
@@ -491,6 +502,16 @@ def aviso(request):
 
 def pagina_fija(request, nombre):
     return render(request, f"paginas/{nombre}.html", {"sin_anuncios": True})
+
+
+def manifiesto(request):
+    """Permite instalar el sitio en el móvil como una aplicación."""
+    return JsonResponse({
+        "name": settings.NOMBRE_SITIO, "short_name": "almacén", "lang": "es", "start_url": "/",
+        "display": "standalone", "background_color": "#0d5743", "theme_color": "#0d5743",
+        "icons": [{"src": static(f"icono-{t}.png"), "sizes": f"{t}x{t}", "type": "image/png",
+                   "purpose": "any maskable"} for t in (192, 512)],
+    }, content_type="application/manifest+json")
 
 
 def robots(request):
