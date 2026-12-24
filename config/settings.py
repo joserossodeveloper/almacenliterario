@@ -51,6 +51,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "config.privado.ModoPrivado",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
@@ -88,6 +89,7 @@ CACHES = {
     else {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "cache_sitio"}
 }
 
+AUTHENTICATION_BACKENDS = ["cuentas.acceso.UsuarioOCorreo"]
 AUTH_USER_MODEL = "cuentas.Usuario"
 LOGIN_URL = "entrar"
 LOGIN_REDIRECT_URL = "mi_estante"
@@ -133,12 +135,16 @@ EMAIL_TIMEOUT = 10
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", 587))
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
-EMAIL_USE_TLS = si("EMAIL_USE_TLS", True)
+EMAIL_USE_SSL = EMAIL_PORT == 465  # ese puerto cifra desde el principio; el 587, después
+EMAIL_USE_TLS = not EMAIL_USE_SSL and si("EMAIL_USE_TLS", True)
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", f"no-responder@{DOMINIO.split(':')[0]}")
 
 # Sitio
 NOMBRE_SITIO = "almacenliterario"
 CORREO_CONTACTO = os.environ.get("CORREO_CONTACTO", "")
+
+# Con una clave aquí, el sitio queda cerrado al público y fuera de Google.
+CLAVE_PRIVADA = os.environ.get("CLAVE_PRIVADA", "").strip()
 
 # Publicidad
 ANUNCIOS_ACTIVOS = si("ANUNCIOS_ACTIVOS", True)
@@ -156,5 +162,6 @@ if not DEBUG:
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = int(os.environ.get("HSTS_SEGUNDOS", 3600))
 
-if "test" in sys.argv:  # cifrado rápido: solo para las pruebas
+if "test" in sys.argv:  # cifrado rápido y sitio abierto: solo para las pruebas
+    CLAVE_PRIVADA = ""
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

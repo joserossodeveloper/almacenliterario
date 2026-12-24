@@ -42,6 +42,9 @@ sin perder nada. Queda en `/opt/almacenliterario`; los comandos `docker compose`
 
 Cuando HTTPS lleve unos días bien, añade `HSTS_SEGUNDOS=31536000` al `.env`.
 
+**Modo privado:** con `CLAVE_PRIVADA` en el `.env` solo entra quien sepa la clave, y Google no ve
+el sitio. Para abrirlo, déjala vacía y ejecuta `sudo docker compose up -d`.
+
 **Cambiar de dominio:** apunta el nuevo a la IP y ejecuta
 `sudo bash instalar.sh nuevo-dominio.com`.
 
@@ -57,8 +60,6 @@ docker compose run --rm -T --no-deps web tar xz -C /datos < copias/portadas_FECH
 docker compose start web tareas
 ```
 
-Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
-
 ## Día a día
 
 - **Panel** (`/panel/`): publica o rechaza lo pendiente con un toque, atiende avisos, mira cómo va
@@ -72,6 +73,7 @@ Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
 - **Cargar una novela con muchos capítulos:** en «Añadir capítulo», rellena «Hasta el capítulo» y
   pon `{n}` en el enlace donde va el número. Se crean todos y en Novedades solo sale el último.
   La opción aparece para el equipo y los colaboradores de confianza.
+- **Enlaces caídos:** el sitio repasa los capítulos poco a poco; los que ya no existen salen en el panel.
 - **Correo:** si configuras `EMAIL_HOST`, los lectores confirman su correo antes de publicar.
 - **Colaboradores:** marca «colaborador de confianza» en un usuario y lo que envíe se publica solo.
 - **Anuncios:** Trastienda → Anuncios (solo superusuarios). Espacios: cabecera, lateral, listado

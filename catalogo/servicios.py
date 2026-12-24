@@ -1,4 +1,5 @@
 """Contadores, popularidad y recomendaciones."""
+from collections import Counter
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -9,7 +10,7 @@ from django.utils import timezone
 
 from cuentas.models import Entrada, Notificacion, Seguimiento
 
-from .models import BusquedaFallida, Lanzamiento, Moderado, Novela, Visita, normalizar
+from .models import BusquedaFallida, Genero, Lanzamiento, Moderado, Novela, Visita, normalizar
 
 
 def recalcular_lanzamientos(novela_id):
@@ -85,18 +86,61 @@ def con_popularidad(qs, dias):
     ).annotate(popularidad=F("vistas") + F("nuevos_lectores") * 10)
 
 
-def parecidas(novela, usuario, cuantas=6):
+def parecidas(novela, usuario, cuantas=6, sin=()):
     """Las que comparten más géneros y etiquetas; una etiqueta en común vale el doble."""
     generos = list(novela.generos.values_list("pk", flat=True))
     etiquetas = list(novela.etiquetas.values_list("pk", flat=True))
     if not generos and not etiquetas:
         return Novela.objects.none()
     return (
-        Novela.objects.visibles(usuario).exclude(pk=novela.pk)
+        Novela.objects.visibles(usuario).exclude(pk__in=[novela.pk, *(n.pk for n in sin)])
         .annotate(afinidad=Count("generos", filter=Q(generos__in=generos), distinct=True)
                   + 2 * Count("etiquetas", filter=Q(etiquetas__in=etiquetas), distinct=True))
         .filter(afinidad__gt=0).order_by("-afinidad", "-lectores", "titulo")[:cuantas]
     )
+
+
+def tambien_leen(novela, usuario, cuantas=6):
+    """Lo que tienen en su estante quienes tienen esta. Desde 3 lectores en común."""
+    lectores = Entrada.objects.filter(novela=novela).exclude(estado="dejada").order_by(
+        "-actualizado").values_list("usuario", flat=True)[:500]
+    comunes = Entrada.objects.filter(usuario__in=list(lectores)).exclude(
+        estado="dejada").exclude(novela=novela)
+    return Novela.objects.visibles(usuario).filter(entradas__in=comunes).annotate(
+        comunes=Count("entradas")).filter(comunes__gte=3).order_by(
+        "-comunes", "-nota_media", "titulo")[:cuantas]
+
+
+def para_ti(usuario, cuantas=24):
+    """(novelas, géneros que más pesan) según el estante: lo que gustó suma, lo abandonado resta."""
+    pesos = {}
+    for pk, estado, nota in usuario.entradas.values_list("novela", "estado", "nota"):
+        pesos[pk] = {5: 3, 4: 2, 3: 1, 2: -1, 1: -2}[nota] if nota else {
+            "terminada": 2, "leyendo": 1, "pendiente": 1, "dejada": -1}.get(estado, 0)
+
+    def sumar(modelo, campo):
+        suma = Counter()
+        for n, x in modelo.objects.filter(novela__in=pesos).values_list("novela", campo):
+            suma[x] += pesos[n]
+        return {k: v for k, v in suma.most_common(12) if v > 0}
+
+    generos, etiquetas = (sumar(Novela.generos.through, "genero"), sumar(Novela.etiquetas.through, "etiqueta"))
+    if not generos and not etiquetas:
+        return [], []
+    base = sin_lo_oculto(Novela.objects.visibles(usuario), usuario).exclude(pk__in=pesos)
+    puntos = Counter()
+    # Los gustos cuentan en proporción, para que un género muy común no lo decida todo.
+    for modelo, campo, gustos, valor in ((Novela.generos.through, "genero", generos, 1),
+                                         (Novela.etiquetas.through, "etiqueta", etiquetas, 1.5)):
+        maximo = max(gustos.values(), default=1)
+        for n, x in modelo.objects.filter(**{f"{campo}__in": gustos}).values_list("novela", campo):
+            puntos[n] += valor * gustos[x] / maximo
+    candidatas = {n.pk: n for n in base.filter(pk__in=[k for k, _ in puntos.most_common(cuantas * 8)])
+                  .prefetch_related("generos")}
+    orden = sorted(candidatas.values(), key=lambda n: (
+        -puntos[n.pk] - (n.nota_media - 3) * min(n.notas, 10) / 10, -n.lectores, n.titulo))
+    nombres = Genero.objects.in_bulk(generos)
+    return orden[:cuantas], [nombres[k].nombre.lower() for k in list(generos)[:3]]
 
 
 def supera_limite(clave, maximo, segundos):

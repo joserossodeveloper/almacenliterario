@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from anuncios.models import Anuncio
-from catalogo import feeds
+from catalogo import enlaces, feeds, servicios
 from cuentas.models import Entrada, Historial, Notificacion, Usuario
 
 from .models import Aviso, BusquedaFallida, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Novela, Persona, Resena
@@ -72,7 +72,7 @@ class Paginas(TestCase):
         extra = [reverse(r) for r in ("mi_estante", "ajustes", "password_change", "lista_nueva",
                                       "proponer_novela", "proponer_grupo", "historial",
                                       "exportar", "notificaciones", "siguiendo", "filtros", "panel",
-                                      "importar", "importar_novelas", "plantilla_novelas")]
+                                      "para_ti", "resumen", "importar", "importar_novelas", "plantilla_novelas")]
         extra += [reverse(r, args=[slug]) for r in ("resena_editar", "proponer_capitulo")]
         extra += [reverse("mi_estante") + "?estado=todo&orden=nota", "/?mias=1"]
         extra += [reverse(f"admin:{a}_changelist") for a in (
@@ -632,3 +632,106 @@ class Correo(Base):
             self.client.post("/cuenta/registro/", {"username": "nuevo", "email": "n@example.com",
                                                    "password1": "Zanahoria-77", "password2": "Zanahoria-77"})
         self.assertTrue(Usuario.objects.filter(username="nuevo").exists())
+
+
+@override_settings(CLAVE_PRIVADA="abre-te")
+class Privado(Base):
+    def test_solo_con_clave(self):
+        r = self.client.get("/novela/corazon-de-sal/?grupo=x")
+        self.assertRedirects(r, "/acceso/?a=%2Fnovela%2Fcorazon-de-sal%2F%3Fgrupo%3Dx")
+        self.assertEqual(r["X-Robots-Tag"], "noindex, nofollow")
+        self.assertRedirects(self.client.get("/trastienda/"), "/acceso/?a=%2Ftrastienda%2F")
+        self.assertContains(self.client.get("/robots.txt"), "Disallow: /\n")
+        self.assertEqual(self.client.get("/salud/").status_code, 200)
+        self.assertNotContains(self.client.get("/acceso/"), "Corazón")
+        self.assertContains(self.client.post("/acceso/", {"clave": "mala"}), "Esa no es la clave")
+        self.assertRedirects(self.client.post("/acceso/?a=/generos/", {"clave": " abre-te "}), "/generos/")
+        self.assertEqual(self.client.get("/").status_code, 200)
+        self.assertRedirects(self.client.post("/acceso/?a=//malo.com", {"clave": "abre-te"}), "/")
+        self.client.force_login(self.ana)  # iniciar sesión no pide la clave otra vez
+        self.assertEqual(self.client.get("/").status_code, 200)
+        with override_settings(CLAVE_PRIVADA="otra"):
+            self.assertEqual(self.client.get("/").status_code, 302)
+
+    def test_limite(self):
+        for _ in range(15):
+            self.client.post("/acceso/", {"clave": "mala"})
+        self.assertContains(self.client.post("/acceso/", {"clave": "abre-te"}), "Demasiados")
+
+
+class Entrar(Base):
+    def entra(self, quien, clave="clave-larga-1"):
+        self.client.logout()
+        self.client.post("/cuenta/entrar/", {"username": quien, "password": clave})
+        return self.client.session.get("_auth_user_id")
+
+    def test_usuario_o_correo(self):
+        for quien in ("ana", "Ana", "ana@example.com", "ANA@example.com"):
+            self.assertEqual(self.entra(quien), str(self.ana.pk), quien)
+        self.assertIsNone(self.entra("ana@example.com", "otra"))
+        self.assertIsNone(self.entra("nadie@example.com"))
+        Usuario.objects.filter(pk=self.ana.pk).update(is_active=False)
+        self.assertIsNone(self.entra("ana@example.com"))
+
+    def test_usuario_sin_arroba(self):
+        r = self.client.post("/cuenta/registro/", {"username": "beto@example.com", "email": "z@example.com",
+                                                   "password1": "Zanahoria-77", "password2": "Zanahoria-77"})
+        self.assertContains(r, "no puede llevar @")
+
+
+class Descubrir(Base):
+    def test_para_ti(self):
+        a, b = Genero.objects.all()[:2]
+        self.n.generos.add(a)
+        si = Novela.objects.create(titulo="Afín", sinopsis="x")
+        si.generos.add(a)
+        no = Novela.objects.create(titulo="Ajena", sinopsis="x")
+        no.generos.add(b)
+        adulta = Novela.objects.create(titulo="Adulta", sinopsis="x", adulta=True)
+        adulta.generos.add(a)
+        self.assertEqual(servicios.para_ti(self.ana), ([], []))
+        e = Entrada.objects.create(usuario=self.ana, novela=self.n, nota=5)
+        self.assertEqual(servicios.para_ti(self.ana), ([si], [a.nombre.lower()]))
+        self.ana.ocultar_novelas.add(si)
+        self.assertEqual(servicios.para_ti(self.ana)[0], [])
+        e.nota = 1
+        e.save()
+        self.assertEqual(servicios.para_ti(self.ana), ([], []))
+
+    def test_tambien_leen(self):
+        otra = Novela.objects.create(titulo="Compañera", sinopsis="x")
+        for i, u in enumerate((self.ana, self.beto, self.jefa)):
+            self.assertEqual(list(servicios.tambien_leen(self.n, self.ana)), [])
+            for n in (self.n, otra):
+                Entrada.objects.create(usuario=u, novela=n)
+        self.assertEqual(list(servicios.tambien_leen(self.n, self.ana)), [otra])
+        self.assertContains(self.client.get(self.n.get_absolute_url()), "Quien la lee también lee")
+
+    def test_resumen(self):
+        self.client.force_login(self.ana)
+        self.estante(capitulo="50")  # por donde iba al añadirla: no es lectura de hoy
+        self.estante(capitulo="53")
+        self.estante(capitulo="51")  # corregir hacia atrás no resta ni suma
+        r = self.client.get("/cuenta/resumen/?anio=abc")
+        self.assertEqual((r.context["total"], r.context["novelas"], r.context["dias"]), (3, 1, 1))
+
+
+class Enlaces(Base):
+    def test_se_confirma_antes_de_avisar(self):
+        with mock.patch("catalogo.enlaces.existe", side_effect=lambda u: not u.endswith("/2")):
+            self.assertEqual(enlaces.comprobar(), 3)
+            self.assertEqual(enlaces.comprobar(), 0)  # recién mirados
+            Lanzamiento.objects.update(comprobado=timezone.now() - timedelta(days=2))
+            self.assertEqual(enlaces.comprobar(), 1)  # solo repite el dudoso
+        self.client.force_login(self.jefa)
+        r = self.client.get("/panel/")
+        self.assertEqual([l.capitulo for l in r.context["caidos"]], [2])
+        self.client.post("/panel/revisar/capitulo/", {"id": self.caps[1].pk, "accion": "retirar"})
+        self.n.refresh_from_db()
+        self.assertEqual(self.n.num_lanzamientos, 2)
+        self.assertEqual(len(self.client.get("/panel/").context["caidos"]), 0)
+
+    def test_por_web_y_dudas(self):
+        with mock.patch("catalogo.enlaces.existe", return_value=True):
+            self.assertEqual(enlaces.comprobar(por_web=2), 2)
+        self.assertTrue(enlaces.existe("http://127.0.0.1/x"))  # no se mira la red interna

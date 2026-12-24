@@ -74,6 +74,9 @@ if [[ ! -f .env ]]; then
   (umask 077; cp .env.ejemplo .env)
   poner SECRET_KEY "$(openssl rand -hex 50)"
   poner POSTGRES_PASSWORD "$(openssl rand -hex 24)"
+  if sigo "¿Dejar el sitio privado, solo con clave, mientras lo pruebas?"; then
+    poner CLAVE_PRIVADA "$(openssl rand -hex 4)"
+  fi
 fi
 chmod 600 .env
 poner DOMINIO "$dominio"
@@ -134,6 +137,11 @@ if ! docker compose exec -T web python manage.py shell -v0 -c \
 fi
 
 di "Listo: https://$dominio"
+clave=$(sed -n 's/^CLAVE_PRIVADA=//p' .env)
+if [[ -n $clave ]]; then
+  echo "Clave para entrar: $clave"
+  echo "Para abrirlo al público: borra esa clave en $DIR/.env y ejecuta: cd $DIR && sudo docker compose up -d"
+fi
 echo "Panel: https://$dominio/panel/ · Copias diarias: $DIR/copias"
 curl -fsS -o /dev/null --max-time 20 "https://$dominio/" 2>/dev/null ||
   ojo "Aún no responde por HTTPS. El certificado puede tardar un minuto; si sigue así, revisa que el proveedor del VPS tenga abiertos los puertos 80 y 443."

@@ -299,6 +299,7 @@ def novela(request, slug):
         resenas = resenas.annotate(me_sirvio=Exists(
             Resena.utiles.through.objects.filter(resena=OuterRef("pk"), usuario=request.user)))
     total = n.entradas.exclude(nota=None).count()
+    tambien = list(servicios.tambien_leen(n, request.user))
     cuenta = dict(n.entradas.exclude(nota=None).order_by().values_list("nota").annotate(Count("id")))
     return render(request, "catalogo/novela.html", {
         "novela": n, "datos": _datos_buscadores(n),
@@ -311,7 +312,7 @@ def novela(request, slug):
                     for i in range(5, 0, -1)],
         "relaciones": n.relaciones.filter(
             destino__in=Novela.objects.visibles(request.user)).select_related("destino"),
-        "parecidas": servicios.parecidas(n, request.user),
+        "parecidas": servicios.parecidas(n, request.user, sin=tambien), "tambien": tambien,
         "listas": n.listas.filter(publica=True).select_related("usuario")[:5],
         "form_lista": EnListaForm(usuario=request.user) if request.user.is_authenticated else None,
         "sin_anuncios": n.adulta,

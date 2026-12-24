@@ -61,6 +61,7 @@
   {% if listas or form_lista %}<section><h2>En listas</h2>{% if listas %}<ul class="simple">{% for l in listas %}<li><a href="{{ l.get_absolute_url }}">{{ l }}</a> <span class="suave">de {{ l.usuario.username }}</span></li>{% endfor %}</ul>{% endif %}
   {% if form_lista and novela.revision == "publicado" %}{% if form_lista.lista.field.queryset.exists %}<details><summary>Añadir a una lista mía</summary><form method="post" action="{% url 'lista_anadir' novela.slug %}">{% csrf_token %}{% include "inc/campos.html" with form=form_lista %}<button class="boton">Añadir</button></form></details>{% else %}<p><a href="{% url 'lista_nueva' %}">Crear mi primera lista</a></p>{% endif %}{% endif %}</section>{% endif %}
 
+  {% if tambien %}<section><h2>Quien la lee también lee</h2><div class="hilera">{% for n in tambien %}<a href="{{ n.get_absolute_url }}">{% portada n %}<span>{{ n.titulo }}</span></a>{% endfor %}</div></section>{% endif %}
   {% if parecidas %}<section><h2>Del mismo pasillo</h2><div class="hilera">{% for n in parecidas %}<a href="{{ n.get_absolute_url }}">{% portada n %}<span>{{ n.titulo }}</span></a>{% endfor %}</div></section>{% endif %}
   <p class="suave"><a href="{% url 'aviso' %}?motivo=correccion&amp;pagina={{ request.path|urlencode:'' }}" rel="nofollow">Corregir datos o avisar de un enlace caído</a></p>
 </div></div>{% endblock %}

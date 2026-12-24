@@ -16,6 +16,8 @@ urlpatterns = [
     path("recuperar/listo/", auth.PasswordResetCompleteView.as_view(),
          name="password_reset_complete"),
     path("estante/", v.mi_estante, name="mi_estante"),
+    path("para-ti/", v.para_ti, name="para_ti"),
+    path("resumen/", v.resumen, name="resumen"),
     path("estante/lote/", v.estante_lote, name="estante_lote"),
     path("estante/apuntes/<int:pk>/", v.apuntes, name="apuntes"),
     path("estante/historial/", v.historial, name="historial"),

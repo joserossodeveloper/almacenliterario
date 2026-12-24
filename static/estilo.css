@@ -181,3 +181,4 @@ input[type=checkbox]{width:1.35rem;height:1.35rem;flex:none}input[type=file]{pad
 .dos-iguales{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:0 3rem}.tabla tbody th{border-bottom:1px solid var(--raya);font-weight:600;white-space:nowrap}
 .bienvenida{font-size:1.1rem;max-width:62ch;margin:0 0 1.6rem;text-wrap:pretty}
 .avisos li>div{min-width:0;overflow-wrap:anywhere}.avisos .enlace{white-space:nowrap}
+.meses th{white-space:nowrap;padding-right:.7rem}

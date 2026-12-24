@@ -52,6 +52,8 @@ def panel(request):
         "capitulos": Lanzamiento.objects.filter(**pendientes).select_related(
             "novela", "grupo", "enviado_por").order_by("novela__titulo", "capitulo")[:100],
         "avisos": Aviso.objects.filter(resuelto=False).select_related("usuario").order_by("creado")[:30],
+        "caidos": Lanzamiento.objects.filter(revision="publicado", fallos__gte=2).select_related(
+            "novela", "grupo").order_by("novela__titulo", "capitulo")[:100],
         "cifras": cifras, "feeds": Grupo.objects.exclude(feed="").order_by("nombre"),
         "busquedas": BusquedaFallida.objects.order_by("-veces", "-ultima")[:15],
         "mas_clics": Novela.objects.annotate(clics=Sum("lanzamientos__clics")).filter(
@@ -70,6 +72,16 @@ def revisar(request, tipo):
     if tipo == "aviso":
         Aviso.objects.filter(pk__in=ids).update(resuelto=True)
         messages.success(request, "Aviso resuelto.")
+    elif tipo == "capitulo" and accion == "funciona":
+        n = Lanzamiento.objects.filter(pk__in=ids).update(fallos=0, comprobado=timezone.now())
+        messages.success(request, f"Marcados como buenos: {n}.")
+    elif tipo == "capitulo" and accion == "retirar":
+        n = 0
+        for obj in Lanzamiento.objects.filter(pk__in=ids, revision="publicado"):
+            obj.revision, obj.enviado_por = "rechazado", None  # no es un envío rechazado
+            obj.save()
+            n += 1
+        messages.success(request, f"Retirados: {n}.")
     elif accion in ("publicado", "rechazado"):
         n = 0
         # Uno a uno: así se recalculan contadores y salen los avisos a los lectores.

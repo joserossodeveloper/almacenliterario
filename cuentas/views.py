@@ -1,4 +1,5 @@
 import csv
+from collections import Counter
 
 from django.contrib import messages
 from django.contrib.auth import login, logout
@@ -12,15 +13,16 @@ from django.views.decorators.http import require_POST
 
 from catalogo.models import Genero, Novela
 from catalogo import importar as lector
-from catalogo.servicios import anotar_busqueda, buscar, recalcular_lectores, supera_limite
+from catalogo.servicios import anotar_busqueda, buscar, para_ti as sugeridas, recalcular_lectores, supera_limite
 from catalogo.views import ip, paginar, volver
 
 from .correo import confirmar, enviar_confirmacion, falta_confirmar
-from .forms import AjustesForm, ApuntesForm, BorrarCuentaForm, FiltrosForm, RegistroForm
+from .forms import AjustesForm, ApuntesForm, BorrarCuentaForm, EntrarForm, FiltrosForm, RegistroForm
 from .models import Entrada, Historial, Usuario
 
 
 class Entrar(LoginView):
+    authentication_form = EntrarForm
     redirect_authenticated_user = True
 
     def post(self, request, *args, **kwargs):
@@ -315,3 +317,38 @@ def _guardar_importadas(usuario, halladas):
             Historial.objects.create(usuario=usuario, novela=novela, desde=e.capitulo, hasta=capitulo)
         e.capitulo = capitulo
         e.save()
+
+
+@login_required
+def para_ti(request):
+    novelas, gustos = sugeridas(request.user)
+    return render(request, "cuentas/para_ti.html", {"novelas": novelas, "gustos": gustos})
+
+
+MESES = "Ene Feb Mar Abr May Jun Jul Ago Sep Oct Nov Dic".split()
+
+
+@login_required
+def resumen(request):
+    """Qué leyó en el año, sacado del historial."""
+    este = timezone.localdate().year
+    primero = request.user.historial.order_by("creado").values_list("creado", flat=True).first()
+    anios = list(range(este, (timezone.localtime(primero).year if primero else este) - 1, -1))
+    pedido = request.GET.get("anio", "")
+    anio = int(pedido) if pedido in map(str, anios) else este
+    meses, dias, por_novela = [0] * 12, set(), Counter()
+    for novela, desde, hasta, creado in request.user.historial.filter(
+            creado__year=anio, hasta__gt=F("desde")).values_list("novela", "desde", "hasta", "creado"):
+        if not desde and hasta > 30:  # añadió una que ya llevaba avanzada: no lo leyó hoy
+            continue
+        f, n = timezone.localtime(creado), max(1, int(hasta - desde))
+        meses[f.month - 1] += n
+        dias.add(f.date())
+        por_novela[novela] += n
+    fichas = Novela.objects.in_bulk(por_novela)
+    return render(request, "cuentas/resumen.html", {
+        "anio": anio, "anios": anios, "total": sum(meses), "novelas": len(por_novela), "dias": len(dias),
+        "meses": [(MESES[i], c, round(100 * c / (max(meses) or 1))) for i, c in enumerate(meses)],
+        "top": [(fichas[k].titulo, fichas[k].get_absolute_url(), c) for k, c in por_novela.most_common(5)],
+        "generos": Genero.objects.filter(novelas__in=list(por_novela)).annotate(
+            n=Count("novelas")).order_by("-n", "nombre")[:6]})

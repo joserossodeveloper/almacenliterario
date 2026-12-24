@@ -1,0 +1,7 @@
+{% load static %}<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>En pruebas · {{ NOMBRE_SITIO }}</title><link rel="icon" href="{% static 'icono.svg' %}" type="image/svg+xml"><meta name="theme-color" content="#0d5743"><link rel="stylesheet" href="{% static 'estilo.css' %}"></head>
+<body><header class="cabecera"><div class="ancho barra"><span class="marca"><span>almacen</span>literario</span></div></header>
+<main class="ancho"><div class="estrecho">{% if messages %}<div class="mensajes" role="alert">{% for m in messages %}<p class="{{ m.tags }}">{{ m }}</p>{% endfor %}</div>{% endif %}
+<h1>Estamos preparando el almacén</h1><p class="entradilla">De momento solo se entra con clave.</p>
+<form method="post" class="formulario">{% csrf_token %}<div class="campo"><label for="clave">Clave de acceso</label><input type="password" id="clave" name="clave" required autocomplete="off" autofocus></div><div class="acciones"><button class="boton">Entrar</button></div></form></div></main></body></html>

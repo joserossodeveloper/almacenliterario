@@ -1,5 +1,5 @@
 from django import forms
-from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 
 from catalogo.forms import Trampa, separar
 from catalogo.models import Genero, Grupo, Novela
@@ -12,11 +12,28 @@ class RegistroForm(Trampa, UserCreationForm):
         model = Usuario
         fields = ["username", "email"]
 
+    def clean_username(self):
+        if "@" in self.cleaned_data["username"]:  # se confundiría con el correo de otra persona
+            raise forms.ValidationError("El nombre de usuario no puede llevar @.")
+        return super().clean_username()
+
     def clean_email(self):
         email = self.cleaned_data["email"].lower()
         if Usuario.objects.filter(email__iexact=email).exists():
             raise forms.ValidationError("Ya hay una cuenta con ese correo.")
         return email
+
+
+class EntrarForm(AuthenticationForm):
+    error_messages = {**AuthenticationForm.error_messages,
+                      "invalid_login": "El usuario o la contraseña no coinciden."}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["username"].label = "Usuario o correo"
+        self.fields["username"].max_length = 254
+        self.fields["username"].widget.attrs["maxlength"] = 254
+        self.fields["username"].validators = []
 
 
 class AjustesForm(forms.ModelForm):

@@ -292,6 +292,8 @@ class Lanzamiento(Moderado):
     fecha = models.DateTimeField(default=timezone.now, db_index=True)
     en_novedades = models.BooleanField(
         "mostrar en Novedades", default=True, help_text="Desmárcalo en capítulos antiguos.")
+    comprobado = models.DateTimeField(editable=False, null=True, db_index=True)
+    fallos = models.PositiveSmallIntegerField(editable=False, default=0, db_index=True)
     clics = models.PositiveIntegerField(editable=False, default=0)
 
     objects = LanzamientoQuerySet.as_manager()

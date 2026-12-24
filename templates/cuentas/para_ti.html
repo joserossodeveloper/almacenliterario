@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block titulo %}Para ti · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<h1>Para ti</h1>
+{% if novelas %}<p class="entradilla">Por lo que lees, sobre todo {{ gustos|join:", " }}. Lo que ya está en tu estante no sale aquí.</p><div class="tarjetas">{% for n in novelas %}{% include "inc/tarjeta.html" %}{% endfor %}</div>
+{% else %}<div class="vacio"><p>{% if gustos %}Ya tienes en tu estante todo lo que se parece a lo que lees.{% else %}Pon en tu estante dos o tres novelas que te gusten y aquí saldrán otras parecidas.{% endif %}</p><a class="boton" href="{% url 'explorar' %}">Explorar novelas</a></div>{% endif %}{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% load humanize %}
+{% block titulo %}Mi año de lectura · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>Mi {{ anio }} en lecturas</h1>
+{% if anios|length > 1 %}<nav class="pestanas" aria-label="Año">{% for a in anios %}<a href="?anio={{ a }}"{% if a == anio %} aria-current="true"{% endif %}>{{ a }}</a>{% endfor %}</nav>{% endif %}
+{% if total %}<p class="cifras"><span><b>{{ total|intcomma }}</b> capítulo{{ total|pluralize }}</span><span><b>{{ novelas }}</b> novela{{ novelas|pluralize }}</span><span><b>{{ dias }}</b> día{{ dias|pluralize }} con lectura</span></p>
+<h2>Capítulos por mes</h2><table class="reparto meses"><caption class="oculto">Capítulos leídos cada mes</caption>{% for m, c, pct in meses %}<tr><th scope="row">{{ m }}</th><td><span style="width:{{ pct }}%"></span></td><td>{{ c|intcomma }}</td></tr>{% endfor %}</table>
+<h2>Las que más leíste</h2><ol class="simple">{% for t, u, c in top %}<li><a href="{{ u }}">{{ t }}</a> <span class="suave">{{ c|intcomma }} cap.</span></li>{% endfor %}</ol>
+{% if generos %}<h2>Tus géneros</h2><p class="generos">{% for g in generos %}<a href="{{ g.get_absolute_url }}">{{ g }}</a>{% endfor %}</p>{% endif %}
+{% else %}<div class="vacio"><p>Aún no hay nada apuntado en {{ anio }}. Cada vez que avances de capítulo en una novela, contará aquí.</p><a class="boton" href="{% url 'mi_estante' %}">Ir a mi estante</a></div>{% endif %}
+<p class="suave">Solo lo ves tú. Se cuentan los capítulos que avanzas en tu estante; si añades una que ya llevabas avanzada (más de 30), ese salto no cuenta.</p></div>{% endblock %}
