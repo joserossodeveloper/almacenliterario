@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% load almacen %}
+{% block titulo %}Listas de lectores · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<div class="titular"><h1>Listas de lectores</h1><a href="{% url 'lista_nueva' %}">Nueva lista</a></div>
+<div class="fichas-lista">{% for l in pagina %}<article><div class="abanico">{% for n in l.novelas.all|slice:":4" %}{% portada n %}{% endfor %}</div><h2><a href="{{ l.get_absolute_url }}">{{ l }}</a></h2><p class="suave">{{ l.n }} novela{{ l.n|pluralize }} · de {{ l.usuario.username }}</p><p>{{ l.descripcion|truncatechars:140 }}</p></article>{% empty %}<p class="vacio">Todavía no hay listas. Haz la primera con tus favoritas.</p>{% endfor %}</div>
+{% include "inc/paginas.html" %}{% endblock %}

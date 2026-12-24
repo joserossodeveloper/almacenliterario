@@ -1,0 +1,7 @@
+{% load almacen %}<article class="tarjeta">
+<a href="{{ n.get_absolute_url }}" tabindex="-1" aria-hidden="true">{% portada n %}</a>
+<div><h3>{% if puesto %}<span class="puesto">{{ puesto }}</span> {% endif %}<a href="{{ n.get_absolute_url }}">{{ n.titulo }}</a></h3>
+<p class="datos">{{ n.get_origen_display }} · {{ n.num_lanzamientos }} cap.{% if n.notas %} · <b>{{ n.nota_media|num }}</b> de 5{% endif %} · {{ n.lectores }} lector{{ n.lectores|pluralize:"es" }}</p>
+<p class="resumen">{{ n.sinopsis|truncatechars:170 }}</p>
+<p class="generos">{% for g in n.generos.all|slice:":4" %}<a href="{{ g.get_absolute_url }}">{{ g }}</a>{% endfor %}</p></div>
+</article>

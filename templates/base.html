@@ -1,0 +1,57 @@
+{% load static anuncios %}<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block titulo %}{{ NOMBRE_SITIO }}: novelas traducidas, capítulo a capítulo{% endblock %}</title>
+<meta name="description" content="{% block descripcion %}Sigue las traducciones de novelas web y ligeras, lleva la cuenta de lo que lees y encuentra la próxima.{% endblock %}">
+<link rel="canonical" href="{{ RAIZ }}{{ request.path }}{% if pagina.number > 1 %}?p={{ pagina.number }}{% endif %}">
+<meta property="og:site_name" content="{{ NOMBRE_SITIO }}">
+{% block og %}{% endblock %}
+<link rel="icon" href="{% static 'icono.svg' %}" type="image/svg+xml">
+<link rel="preload" href="{% static 'fuentes/hanken-grotesk-latin-wght-normal.woff2' %}" as="font" type="font/woff2" crossorigin>
+<script>try{var t=localStorage.getItem("tema");if(t)document.documentElement.dataset.tema=t}catch(e){}</script>
+<link rel="stylesheet" href="{% static 'estilo.css' %}">
+<script src="{% static 'sitio.js' %}" defer></script>
+{% adsense %}
+</head>
+<body>
+<a class="saltar" href="#contenido">Ir al contenido</a>
+<header class="cabecera"><div class="ancho barra">
+  <a class="marca" href="{% url 'inicio' %}"><span>almacen</span>literario</a>
+  <form class="buscador" action="{% url 'explorar' %}" role="search">
+    <input type="search" name="q" placeholder="Buscar por título o autor" aria-label="Buscar por título o autor" autocomplete="off" maxlength="100" data-sugerencias="{% url 'sugerencias' %}">
+  </form>
+  <div class="cuenta">
+    <button type="button" class="icono" id="tema" aria-label="Cambiar entre claro y oscuro"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 3a9 9 0 1 0 0 18V3Z"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+    {% if user.is_authenticated %}
+    <details class="menu"><summary>{{ user.username|truncatechars:14 }}</summary><div>
+      <a href="{{ user.get_absolute_url }}">Mi perfil</a><a href="{% url 'lista_nueva' %}">Nueva lista</a><a href="{% url 'proponer_novela' %}">Añadir una novela</a><a href="{% url 'ajustes' %}">Ajustes</a>
+      {% if user.is_staff %}<a href="{% url 'admin:index' %}">Trastienda{% if por_revisar %} <b class="cuantos">{{ por_revisar }}</b>{% endif %}</a>{% endif %}
+      <form method="post" action="{% url 'salir' %}">{% csrf_token %}<button>Salir</button></form>
+    </div></details>
+    {% else %}<a href="{% url 'entrar' %}">Entrar</a><a class="boton" href="{% url 'registro' %}">Crear cuenta</a>{% endif %}
+  </div>
+  </div>
+  <nav class="ancho pasillos" aria-label="Principal">
+    {% with u=request.resolver_match.url_name %}
+    <a href="{% url 'inicio' %}"{% if u == 'inicio' %} aria-current="page"{% endif %}>Novedades</a>
+    <a href="{% url 'explorar' %}"{% if u == 'explorar' %} aria-current="page"{% endif %}>Explorar</a>
+    <a href="{% url 'clasificacion' %}"{% if 'clasificacion' in u %} aria-current="page"{% endif %}>Clasificación</a>
+    <a href="{% url 'listas' %}"{% if u == 'listas' %} aria-current="page"{% endif %}>Listas</a>
+    <a href="{% url 'grupos' %}"{% if u == 'grupos' %} aria-current="page"{% endif %}>Grupos</a>
+    <a href="{% url 'al_azar' %}" rel="nofollow">Al azar</a>
+    {% if user.is_authenticated %}<a class="derecha" href="{% url 'mi_estante' %}"{% if u == 'mi_estante' %} aria-current="page"{% endif %}>Mi estante{% if con_novedades %} <b class="cuantos" title="Novelas con capítulos nuevos">{{ con_novedades }}</b>{% endif %}</a>{% endif %}
+    {% endwith %}
+  </nav>
+</header>
+<main id="contenido" class="ancho">
+  {% if messages %}<div class="mensajes" role="status">{% for m in messages %}<p class="{{ m.tags }}">{{ m }}</p>{% endfor %}</div>{% endif %}
+  {% block cabecera_anuncio %}{% anuncio "cabecera" %}{% endblock %}
+  {% block contenido %}{% endblock %}
+</main>
+<footer class="pie"><div class="ancho">
+  <p>{{ NOMBRE_SITIO }} es un índice: no aloja capítulos, enlaza a las webs de quienes los traducen o publican.</p>
+  <nav aria-label="Pie"><a href="{% url 'aviso' %}">Contacto y avisos</a><a href="{% url 'privacidad' %}">Privacidad</a><a href="{% url 'condiciones' %}">Condiciones</a><a href="{% url 'derechos' %}">Derechos de autor</a></nav>
+</div></footer>
+</body></html>

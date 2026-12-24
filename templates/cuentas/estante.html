@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% load almacen %}
+{% block titulo %}Mi estante · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<div class="titular"><h1>Mi estante</h1><form class="orden"><input type="hidden" name="estado" value="{{ estado }}"><label for="orden">Ordenar por</label><select name="orden" id="orden" data-enviar>{% for k, v in ordenes %}<option value="{{ k }}"{% if k == orden %} selected{% endif %}>{{ v }}</option>{% endfor %}</select><noscript><button>Ordenar</button></noscript></form></div>
+<nav class="pestanas" aria-label="Estado">{% for k, v, c in pestanas %}<a href="?estado={{ k }}&amp;orden={{ orden }}"{% if k == estado %} aria-current="true"{% endif %}>{{ v }} <small>{{ c }}</small></a>{% endfor %}</nav>
+{% if pagina.object_list %}<ul class="balda">{% for e in pagina %}<li>
+<a href="{{ e.novela.get_absolute_url }}" tabindex="-1" aria-hidden="true">{% portada e.novela %}</a>
+<div class="que"><a class="nombre" href="{{ e.novela.get_absolute_url }}">{{ e.novela }}</a><span class="suave">{% if estado == "todo" %}{{ e.get_estado_display }} · {% endif %}{% if e.nota %}Mi nota: {{ e.nota }}{% else %}Sin nota{% endif %}</span></div>
+<form method="post" action="{% url 'estante_guardar' e.novela.slug %}" class="avance">{% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}">
+<label>Cap. <input type="number" name="capitulo" min="0" max="99999" step="0.1" value="{{ e.capitulo|crudo }}" aria-label="Capítulo de {{ e.novela }}"></label><span class="suave">de {{ e.novela.ultimo_capitulo|num|default:"0" }}</span><button class="enlace">Guardar</button></form>
+<div class="faltan">{% if e.nuevos %}<a class="talon" href="{% url 'seguir_leyendo' e.novela.slug %}">{{ e.nuevos }} por leer</a>{% else %}<span class="suave">Al día</span>{% endif %}</div>
+</li>{% endfor %}</ul>{% include "inc/paginas.html" %}
+{% else %}<div class="vacio"><p>No hay nada en esta balda.</p><a class="boton" href="{% url 'explorar' %}">Buscar una novela</a></div>{% endif %}{% endblock %}

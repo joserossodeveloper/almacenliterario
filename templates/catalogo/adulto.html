@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block titulo %}Contenido para adultos · {{ NOMBRE_SITIO }}{% endblock %}
+{% block og %}<meta name="robots" content="noindex">{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>Solo para mayores de 18</h1><p>La ficha de «{{ novela }}» trata contenido para adultos.</p>
+<form method="post" class="acciones">{% csrf_token %}<button class="boton">Tengo 18 años o más</button><a href="{% url 'inicio' %}">Volver a novedades</a></form></div>{% endblock %}

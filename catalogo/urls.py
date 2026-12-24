@@ -1,0 +1,36 @@
+from django.urls import path
+
+from . import views as v
+
+urlpatterns = [
+    path("", v.inicio, name="inicio"),
+    path("explorar/", v.explorar, name="explorar"),
+    path("sugerencias/", v.sugerencias, name="sugerencias"),
+    path("clasificacion/", v.clasificacion, name="clasificacion"),
+    path("clasificacion/<slug:periodo>/", v.clasificacion, name="clasificacion_periodo"),
+    path("al-azar/", v.al_azar, name="al_azar"),
+    path("genero/<slug:slug>/", v.genero, name="genero"),
+    path("etiqueta/<slug:slug>/", v.etiqueta, name="etiqueta"),
+    path("autor/<slug:slug>/", v.persona, name="persona"),
+    path("novela/<slug:slug>/", v.novela, name="novela"),
+    path("novela/<slug:slug>/estante/", v.estante_guardar, name="estante_guardar"),
+    path("novela/<slug:slug>/seguir/", v.seguir_leyendo, name="seguir_leyendo"),
+    path("novela/<slug:slug>/resena/", v.resena_editar, name="resena_editar"),
+    path("novela/<slug:slug>/lista/", v.lista_anadir, name="lista_anadir"),
+    path("novela/<slug:slug>/capitulo/", v.proponer_capitulo, name="proponer_capitulo"),
+    path("ir/<int:pk>/", v.ir, name="ir"),
+    path("resena/<int:pk>/util/", v.resena_util, name="resena_util"),
+    path("grupos/", v.grupos, name="grupos"),
+    path("grupo/<slug:slug>/", v.grupo, name="grupo"),
+    path("listas/", v.listas, name="listas"),
+    path("listas/nueva/", v.lista_editar, name="lista_nueva"),
+    path("lista/<slug:slug>/", v.lista, name="lista"),
+    path("lista/<slug:slug>/editar/", v.lista_editar, name="lista_editar"),
+    path("lista/quitar/<int:pk>/", v.lista_quitar, name="lista_quitar"),
+    path("enviar/novela/", v.proponer_novela, name="proponer_novela"),
+    path("enviar/grupo/", v.proponer_grupo, name="proponer_grupo"),
+    path("aviso/", v.aviso, name="aviso"),
+    path("privacidad/", v.pagina_fija, {"nombre": "privacidad"}, name="privacidad"),
+    path("condiciones/", v.pagina_fija, {"nombre": "condiciones"}, name="condiciones"),
+    path("derechos/", v.pagina_fija, {"nombre": "derechos"}, name="derechos"),
+]

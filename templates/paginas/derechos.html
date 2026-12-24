@@ -1,0 +1,3 @@
+{% extends "base.html" %}
+{% block titulo %}Derechos de autor · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<div class="estrecho prosa"><h1>Derechos de autor</h1><p>{{ NOMBRE_SITIO }} no aloja capítulos: solo fichas y enlaces. Si una ficha, portada o enlace vulnera tus derechos, pide su retirada a través de {% if CORREO_CONTACTO %}<a href="mailto:{{ CORREO_CONTACTO }}">{{ CORREO_CONTACTO }}</a>{% else %}<a href="{% url 'aviso' %}">el formulario de avisos</a>{% endif %} con estos datos:</p><ul><li>Qué obra es y qué relación tienes con ella.</li><li>La dirección exacta de la página en este sitio.</li><li>Una forma de contactarte.</li><li>Una declaración de que la información es cierta.</li></ul></div>{% endblock %}

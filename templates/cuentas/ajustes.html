@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% block titulo %}Ajustes · {{ NOMBRE_SITIO }}{% endblock %}{% block cabecera_anuncio %}{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>Ajustes</h1><form method="post" class="formulario">{% csrf_token %}{% include "inc/campos.html" %}<div class="acciones"><button class="boton">Guardar ajustes</button></div></form>
+<h2>Cuenta</h2><ul class="simple"><li><a href="{% url 'password_change' %}">Cambiar contraseña</a></li>{% if not user.is_superuser %}<li><a class="peligro" href="{% url 'borrar_cuenta' %}">Borrar mi cuenta</a></li>{% endif %}</ul></div>{% endblock %}

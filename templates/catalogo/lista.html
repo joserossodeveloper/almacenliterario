@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block titulo %}{{ lista }} · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<div class="titular"><h1>{{ lista }}</h1>{% if lista.usuario == user %}<a href="{% url 'lista_editar' lista.slug %}">Editar lista</a>{% endif %}</div>
+<p class="suave">De <a href="{{ lista.usuario.get_absolute_url }}">{{ lista.usuario.username }}</a>{% if not lista.publica %} · Privada{% endif %}</p>
+{% if lista.descripcion %}<div class="entradilla">{{ lista.descripcion|linebreaks }}</div>{% endif %}
+<div class="tarjetas">{% for i in items %}<div>{% include "inc/tarjeta.html" with n=i.novela %}{% if i.comentario %}<p class="comentario">{{ i.comentario }}</p>{% endif %}{% if lista.usuario == user %}<form method="post" action="{% url 'lista_quitar' i.pk %}">{% csrf_token %}<button class="enlace" aria-label="Quitar {{ i.novela }} de la lista">Quitar de la lista</button></form>{% endif %}</div>{% empty %}<p class="vacio">Lista vacía. Añade novelas desde la ficha de cada una.</p>{% endfor %}</div>{% endblock %}

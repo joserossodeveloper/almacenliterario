@@ -1,0 +1,3 @@
+{% extends "base.html" %}
+{% block titulo %}Crear cuenta · {{ NOMBRE_SITIO }}{% endblock %}{% block cabecera_anuncio %}{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>Crear cuenta</h1><form method="post" class="formulario">{% csrf_token %}{% include "inc/campos.html" %}<p class="ayuda">Al crear la cuenta aceptas las <a href="{% url 'condiciones' %}">condiciones</a> y la <a href="{% url 'privacidad' %}">política de privacidad</a>.</p><div class="acciones"><button class="boton">Crear cuenta</button><a href="{% url 'entrar' %}">Ya tengo cuenta</a></div></form></div>{% endblock %}

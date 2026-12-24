@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block titulo %}{{ titulo }} · {{ NOMBRE_SITIO }}{% endblock %}
+{% block cabecera_anuncio %}{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>{{ titulo }}</h1>{% if texto %}<p class="entradilla">{{ texto }}</p>{% endif %}
+<form method="post" enctype="multipart/form-data" class="formulario">{% csrf_token %}{% include "inc/campos.html" %}
+<div class="acciones"><button class="boton{% if peligro %} peligro{% endif %}">{{ boton }}</button><a href="{% if volver_a.get_absolute_url %}{{ volver_a.get_absolute_url }}{% else %}{{ volver_a }}{% endif %}">Cancelar</a></div></form>
+{% if borrable %}<form method="post" class="borrar" data-confirmar="¿Borrar definitivamente?">{% csrf_token %}<button class="enlace peligro" name="borrar" value="1">Borrar</button></form>{% endif %}</div>{% endblock %}

@@ -1,0 +1,319 @@
+from datetime import timedelta
+
+from django.core import mail
+from django.core.cache import cache
+from django.core.management import call_command
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from anuncios.models import Anuncio
+from cuentas.models import Entrada, Usuario
+
+from .models import Aviso, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Novela, Persona, Resena
+
+
+class Base(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.ana = Usuario.objects.create_user("ana", "ana@example.com", "clave-larga-1")
+        self.beto = Usuario.objects.create_user("beto", "beto@example.com", "clave-larga-2")
+        self.jefa = Usuario.objects.create_superuser("jefa", "jefa@example.com", "clave-larga-3")
+        self.grupo = Grupo.objects.create(nombre="Linterna")
+        self.n = Novela.objects.create(titulo="Corazón de sal", sinopsis="Una sinopsis.")
+        self.caps = [Lanzamiento.objects.create(
+            novela=self.n, grupo=self.grupo, capitulo=c, url=f"https://example.com/{c}")
+            for c in (1, 2, 3)]
+
+    def estante(self, **datos):
+        return self.client.post(reverse("estante_guardar", args=[self.n.slug]), datos)
+
+
+class Paginas(TestCase):
+    """Recorre el sitio entero con los datos de demostración."""
+
+    @classmethod
+    def setUpTestData(cls):
+        with override_settings(DEBUG=True):
+            call_command("datos_demo", verbosity=0)
+        cls.jefa = Usuario.objects.create_superuser("jefa", "j@example.com", "clave-larga-3")
+
+    def rutas(self):
+        n = Novela.objects.first()
+        fijas = ["inicio", "explorar", "clasificacion", "grupos", "listas", "aviso", "privacidad",
+                 "condiciones", "derechos", "robots", "sitemap"]
+        yield from (reverse(r) for r in fijas)
+        yield from (reverse("clasificacion_periodo", args=[p]) for p in ("mes", "siempre", "nota"))
+        for m in (Novela, Genero, Etiqueta, Persona, Grupo, Lista):
+            yield m.objects.first().get_absolute_url()
+        yield Novela.objects.filter(relaciones__isnull=False).first().get_absolute_url()
+        yield reverse("perfil", args=["demo_olmo"])
+        yield f"{n.get_absolute_url()}?grupo={Grupo.objects.first().slug}&p=2"
+        yield "/explorar/?q=te&g=comedia&gx=horror&orden=nota&caps=5&nota=3.5&etiqueta=cocina&modo=o"
+        yield "/explorar/?g=noexiste&nota=abc&caps=-3&orden=zzz&p=999"
+        yield "/sugerencias/?q=lluvia"
+
+    def test_anonimo(self):
+        for r in self.rutas():
+            with self.subTest(r):
+                self.assertEqual(self.client.get(r).status_code, 200)
+        for r in ("entrar", "registro", "password_reset", "password_reset_done", "password_reset_complete"):
+            self.assertEqual(self.client.get(reverse(r)).status_code, 200, r)
+
+    def test_con_cuenta(self):
+        self.client.force_login(self.jefa)
+        slug = Novela.objects.first().slug
+        self.client.post(reverse("estante_guardar", args=[slug]), {"capitulo": "3", "nota": "4"})
+        extra = [reverse(r) for r in ("mi_estante", "ajustes", "password_change", "lista_nueva",
+                                      "proponer_novela", "proponer_grupo")]
+        extra += [reverse(r, args=[slug]) for r in ("resena_editar", "proponer_capitulo")]
+        extra += [reverse("mi_estante") + "?estado=todo&orden=nota", "/?mias=1"]
+        extra += [reverse(f"admin:{a}_changelist") for a in (
+            "catalogo_novela", "catalogo_lanzamiento", "catalogo_grupo", "catalogo_aviso",
+            "catalogo_resena", "cuentas_usuario", "anuncios_anuncio")]
+        extra += [reverse("admin:catalogo_novela_add"), reverse("admin:anuncios_anuncio_add")]
+        for r in [*self.rutas(), *extra]:
+            with self.subTest(r):
+                self.assertEqual(self.client.get(r).status_code, 200)
+
+    def test_404(self):
+        self.assertContains(self.client.get("/novela/nada/"), "No está en el almacén", status_code=404)
+
+    def test_sitemap_usa_el_dominio_configurado(self):
+        self.assertContains(self.client.get("/sitemap.xml"), "localhost:8000/novela/")
+
+
+class Catalogo(Base):
+    def test_contadores(self):
+        self.n.refresh_from_db()
+        self.assertEqual((self.n.num_lanzamientos, self.n.ultimo_capitulo), (3, 3))
+        self.caps[2].delete()
+        self.n.refresh_from_db()
+        self.assertEqual((self.n.num_lanzamientos, self.n.ultimo_capitulo), (2, 2))
+
+    def test_busqueda_sin_acentos_y_por_autor(self):
+        self.n.autores.add(Persona.objects.create(nombre="Inés Núñez"))
+        for q in ("corazon", "SAL corazón", "nunez"):
+            self.assertContains(self.client.get("/explorar/", {"q": q}), "Corazón de sal")
+        self.assertEqual(self.client.get("/sugerencias/?q=corazon").json()["novelas"][0]["titulo"], str(self.n))
+
+    def test_generos_incluir_y_excluir(self):
+        a, b = Genero.objects.get(slug="accion"), Genero.objects.get(slug="horror")
+        self.n.generos.set([a, b])
+        otra = Novela.objects.create(titulo="Otra", sinopsis="x")
+        otra.generos.add(a)
+
+        def titulos(**q):
+            return {n.titulo for n in self.client.get("/explorar/", q).context["pagina"]}
+        self.assertEqual(titulos(g=["accion"]), {"Corazón de sal", "Otra"})
+        self.assertEqual(titulos(g=["accion", "horror"]), {"Corazón de sal"})
+        self.assertEqual(titulos(g=["accion", "horror"], modo="o"), {"Corazón de sal", "Otra"})
+        self.assertEqual(titulos(g=["accion"], gx=["horror"]), {"Otra"})
+
+    def test_ir_cuenta_y_redirige(self):
+        r = self.client.get(reverse("ir", args=[self.caps[0].pk]))
+        self.assertRedirects(r, "https://example.com/1", fetch_redirect_response=False)
+        self.caps[0].refresh_from_db()
+        self.assertEqual(self.caps[0].clics, 1)
+
+    def test_visitas_una_por_dia_y_sin_robots(self):
+        url = self.n.get_absolute_url()
+        for _ in range(3):
+            self.client.get(url, headers={"user-agent": "Firefox"})
+        self.client_class().get(url, headers={"user-agent": "Googlebot"})
+        self.assertEqual(self.n.visitas.get().total, 1)
+
+    def test_adulto(self):
+        self.n.adulta = True
+        self.n.save()
+        url = self.n.get_absolute_url()
+        self.assertNotContains(self.client.get("/"), "Corazón de sal")
+        self.assertNotContains(self.client.get(url), "Una sinopsis.")
+        self.client.post(url)
+        self.assertContains(self.client.get(url), "Una sinopsis.")
+
+    def test_capitulo_programado_no_se_ve(self):
+        Lanzamiento.objects.create(novela=self.n, capitulo=99, url="https://example.com/99",
+                                   fecha=timezone.now() + timedelta(days=1))
+        self.assertNotContains(self.client.get("/"), "c99")
+        self.assertNotContains(self.client.get(self.n.get_absolute_url()), "c99")
+
+
+class Estante(Base):
+    def test_guardar_novedades_y_seguir(self):
+        self.client.force_login(self.ana)
+        self.estante(estado="leyendo", capitulo="1", nota="4")
+        e = Entrada.objects.get()
+        self.assertEqual((e.capitulo, e.nota, e.nuevos), (1, 4, 2))
+        self.n.refresh_from_db()
+        self.assertEqual((self.n.lectores, self.n.nota_media), (1, 4))
+        self.assertEqual(self.client.get("/").context["con_novedades"], 1)
+        r = self.client.get(reverse("seguir_leyendo", args=[self.n.slug]))
+        self.assertRedirects(r, reverse("ir", args=[self.caps[1].pk]), fetch_redirect_response=False)
+        self.estante(quitar="1")
+        self.n.refresh_from_db()
+        self.assertEqual((self.n.lectores, self.n.notas), (0, 0))
+
+    def test_actualizar_capitulo_conserva_estado_y_nota(self):
+        self.client.force_login(self.ana)
+        self.estante(estado="pausa", capitulo="1", nota="5")
+        self.estante(capitulo="2")
+        e = Entrada.objects.get()
+        self.assertEqual((e.estado, e.nota, e.capitulo), ("pausa", 5, 2))
+
+    def test_valores_raros(self):
+        self.client.force_login(self.ana)
+        for c in ("abc", "-4", "NaN", "Infinity", "9e99"):
+            self.assertEqual(self.estante(capitulo=c).status_code, 302)
+        self.assertFalse(Entrada.objects.exists())
+
+    def test_no_redirige_fuera(self):
+        self.client.force_login(self.ana)
+        self.assertRedirects(self.estante(capitulo="1", volver="https://malo.example/"), self.n.get_absolute_url())
+
+    def test_estante_privado(self):
+        Entrada.objects.create(usuario=self.ana, novela=self.n)
+        self.ana.estante_publico = False
+        self.ana.save()
+        self.assertNotContains(self.client.get(self.ana.get_absolute_url()), "Corazón de sal")
+
+    def test_resena_sincroniza_nota(self):
+        self.client.force_login(self.ana)
+        url = reverse("resena_editar", args=[self.n.slug])
+        self.client.post(url, {"nota": 2, "capitulo": 3, "texto": "No me convenció nada. " * 3})
+        self.assertEqual(Entrada.objects.get().nota, 2)
+        self.estante(nota="5")
+        self.assertEqual(Resena.objects.get().nota, 5)
+
+    def test_util_no_en_la_propia(self):
+        r = Resena.objects.create(novela=self.n, usuario=self.ana, texto="x" * 50, nota=4)
+        for u, esperado in ((self.ana, 0), (self.beto, 1), (self.beto, 0)):
+            self.client.force_login(u)
+            self.client.post(reverse("resena_util", args=[r.pk]))
+            self.assertEqual(r.utiles.count(), esperado)
+
+    def test_listas_solo_las_toca_su_dueno(self):
+        l = Lista.objects.create(usuario=self.ana, titulo="Mía", publica=False)
+        self.client.force_login(self.beto)
+        self.assertEqual(self.client.get(l.get_absolute_url()).status_code, 404)
+        self.assertEqual(self.client.get(reverse("lista_editar", args=[l.slug])).status_code, 404)
+        self.client.post(reverse("lista_anadir", args=[self.n.slug]), {"lista": l.pk})
+        self.assertEqual(l.items.count(), 0)
+        self.client.force_login(self.ana)
+        self.client.post(reverse("lista_anadir", args=[self.n.slug]), {"lista": l.pk})
+        self.assertEqual(l.items.count(), 1)
+
+
+class Envios(Base):
+    def datos(self, **extra):
+        return {"titulo": "Nueva", "nombres_autores": "Uno, Dos", "nombres_etiquetas": "Té, te, magia",
+                "sinopsis": "Algo.", "tipo": "web", "origen": "zh", "estado": "curso",
+                "generos": [Genero.objects.first().pk], **extra}
+
+    def test_novela_espera_revision(self):
+        self.client.force_login(self.ana)
+        self.client.post(reverse("proponer_novela"), self.datos())
+        n = Novela.objects.get(titulo="Nueva")
+        self.assertEqual((n.revision, n.autores.count(), n.etiquetas.count()), ("pendiente", 2, 2))
+        self.assertEqual(self.client.get(n.get_absolute_url()).status_code, 200)
+        self.client.force_login(self.beto)
+        self.assertEqual(self.client.get(n.get_absolute_url()).status_code, 404)
+        self.assertEqual(self.client.post(reverse("estante_guardar", args=[n.slug])).status_code, 404)
+
+    def test_capitulo_pendiente_y_publicar_desde_admin(self):
+        self.client.force_login(self.ana)
+        url = reverse("proponer_capitulo", args=[self.n.slug])
+        d = {"grupo": self.grupo.pk, "capitulo": "4", "url": "https://example.com/4"}
+        self.client.post(url, d)
+        l = Lanzamiento.objects.get(capitulo=4)
+        self.assertEqual(self.client.get(reverse("ir", args=[l.pk])).status_code, 404)
+        self.assertContains(self.client.post(url, d), "ya está añadido")
+        self.client.force_login(self.jefa)
+        self.client.post(reverse("admin:catalogo_lanzamiento_changelist"),
+                         {"action": "publicar", "_selected_action": [l.pk]})
+        self.n.refresh_from_db()
+        self.assertEqual(self.n.ultimo_capitulo, 4)
+
+    def test_enlace_peligroso(self):
+        self.client.force_login(self.jefa)
+        self.client.post(reverse("proponer_capitulo", args=[self.n.slug]),
+                         {"capitulo": "5", "url": "javascript:alert(1)"})
+        self.assertFalse(Lanzamiento.objects.filter(capitulo=5).exists())
+
+    def test_confiable_publica_directo(self):
+        self.ana.confiable = True
+        self.ana.save()
+        self.client.force_login(self.ana)
+        self.client.post(reverse("proponer_novela"), self.datos())
+        self.assertEqual(Novela.objects.get(titulo="Nueva").revision, "publicado")
+
+    def test_aviso_trampa_y_limite(self):
+        d = {"motivo": "otro", "mensaje": "hola"}
+        self.client.post("/aviso/", {**d, "sitio": "spam"})
+        self.assertEqual(Aviso.objects.count(), 0)
+        for _ in range(35):
+            self.client.post("/aviso/", d)
+        self.assertEqual(Aviso.objects.count(), 30)
+
+
+class Cuentas(Base):
+    def test_registro_y_correo_repetido(self):
+        d = {"username": "nuevo", "email": "ANA@example.com", "password1": "Zanahoria-77", "password2": "Zanahoria-77"}
+        self.assertContains(self.client.post("/cuenta/registro/", d), "Ya hay una cuenta")
+        self.assertRedirects(self.client.post("/cuenta/registro/", {**d, "email": "n@example.com"}), "/explorar/")
+
+    def test_entrar_y_limite(self):
+        ok = {"username": "ana", "password": "clave-larga-1"}
+        self.assertRedirects(self.client.post("/cuenta/entrar/", ok), "/cuenta/estante/")
+        self.client.logout()
+        for _ in range(20):
+            self.client.post("/cuenta/entrar/", {**ok, "password": "mal"})
+        self.assertContains(self.client.post("/cuenta/entrar/", ok), "Demasiados intentos")
+
+    def test_recuperar_ignora_host_falso(self):
+        self.client.post("/cuenta/recuperar/", {"email": "ana@example.com"}, headers={"host": "malo.example"})
+        self.assertIn("http://localhost:8000/cuenta/recuperar/", mail.outbox[0].body)
+
+    def test_borrar_cuenta(self):
+        Entrada.objects.create(usuario=self.ana, novela=self.n, nota=5)
+        self.client.force_login(self.ana)
+        self.client.post("/cuenta/borrar/", {"clave": "mal"})
+        self.assertTrue(Usuario.objects.filter(username="ana").exists())
+        self.client.post("/cuenta/borrar/", {"clave": "clave-larga-1"})
+        self.assertFalse(Usuario.objects.filter(username="ana").exists())
+        self.n.refresh_from_db()
+        self.assertEqual((self.n.lectores, self.n.nota_media), (0, 0))
+
+
+class Publicidad(Base):
+    def setUp(self):
+        super().setUp()
+        self.ad = Anuncio.objects.create(nombre="x", espacio="cabecera", codigo="<b>COMPRA</b>")
+
+    def test_se_muestra_salvo_donantes_y_adultos(self):
+        self.assertContains(self.client.get("/"), "<b>COMPRA</b>")
+        self.ana.sin_anuncios = True
+        self.ana.save()
+        self.client.force_login(self.ana)
+        self.assertNotContains(self.client.get("/"), "COMPRA")
+        self.client.logout()
+        self.n.adulta = True
+        self.n.save()
+        self.client.post(self.n.get_absolute_url())
+        self.assertNotContains(self.client.get(self.n.get_absolute_url()), "COMPRA")
+
+    def test_caducado(self):
+        self.ad.hasta = timezone.now() - timedelta(minutes=1)
+        self.ad.save()
+        self.assertNotContains(self.client.get("/"), "COMPRA")
+
+    def test_ads_txt(self):
+        self.assertEqual(self.client.get("/ads.txt").status_code, 404)
+        with override_settings(ADS_TXT="google.com, pub-1, DIRECT, f0"):
+            self.assertContains(self.client.get("/ads.txt"), "pub-1")
+
+    def test_personal_sin_superusuario_no_toca_codigo(self):
+        self.beto.is_staff = True
+        self.beto.save()
+        self.client.force_login(self.beto)
+        self.assertEqual(self.client.get(reverse("admin:anuncios_anuncio_changelist")).status_code, 403)

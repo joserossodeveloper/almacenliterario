@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% load almacen %}
+{% block titulo %}{{ dueno.username }} · {{ NOMBRE_SITIO }}{% endblock %}
+{% block og %}<meta name="robots" content="noindex">{% endblock %}
+{% block contenido %}<h1>{{ dueno.username }}</h1><p class="suave">Lector desde {{ dueno.date_joined|date:"F \d\e Y"|lower }}</p>
+{% if dueno.presentacion %}<div class="entradilla">{{ dueno.presentacion|linebreaks }}</div>{% endif %}
+{% if dueno.estante_publico or dueno == user %}<h2>Su estante</h2><nav class="pestanas" aria-label="Estado">{% for k, v, c in pestanas %}<a href="?estado={{ k }}"{% if k == estado %} aria-current="true"{% endif %}>{{ v }} <small>{{ c }}</small></a>{% endfor %}</nav>
+<div class="hilera">{% for e in pagina %}<a href="{{ e.novela.get_absolute_url }}">{% portada e.novela %}<span>{{ e.novela }}</span><small>c{{ e.capitulo|num }}{% if e.nota %} · {{ e.nota }} de 5{% endif %}</small></a>{% empty %}<p class="vacio">Nada por aquí.</p>{% endfor %}</div>{% include "inc/paginas.html" %}
+{% else %}<p class="vacio">Su estante es privado.</p>{% endif %}
+{% if listas %}<h2>Listas</h2><ul class="simple">{% for l in listas %}<li><a href="{{ l.get_absolute_url }}">{{ l }}</a>{% if not l.publica %} <span class="suave">privada</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if resenas %}<h2>Reseñas</h2>{% for r in resenas %}<article class="resena"><header><a href="{{ r.get_absolute_url }}">{{ r.novela }}</a> <b>{{ r.nota }} de 5</b></header>{% if r.spoiler %}<p class="suave">Contiene spoilers.</p>{% else %}<p>{{ r.texto|truncatechars:280 }}</p>{% endif %}</article>{% endfor %}{% endif %}{% endblock %}

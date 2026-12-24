@@ -1,0 +1,64 @@
+{% extends "base.html" %}{% load almacen anuncios humanize %}
+{% block titulo %}{{ novela }} en español · {{ NOMBRE_SITIO }}{% endblock %}
+{% block descripcion %}{{ novela.sinopsis|truncatechars:155 }}{% endblock %}
+{% block og %}<meta property="og:title" content="{{ novela }}"><meta property="og:type" content="book"><meta property="og:description" content="{{ novela.sinopsis|truncatechars:155 }}">{% if novela.portada %}<meta property="og:image" content="{{ RAIZ }}{{ novela.portada.url }}">{% endif %}{% if novela.adulta or novela.revision != "publicado" %}<meta name="robots" content="noindex">{% endif %}{% endblock %}
+{% block contenido %}
+{% if novela.revision != "publicado" %}<p class="aviso">Esta ficha está {{ novela.get_revision_display|lower }}: solo la ves tú y el equipo.</p>{% endif %}
+<div class="ficha">
+<div class="ficha-lado">
+  {% portada novela True %}
+  {% if novela.revision == "publicado" %}
+  {% if user.is_authenticated %}
+  <form class="estante" method="post" action="{% url 'estante_guardar' novela.slug %}">{% csrf_token %}
+    <div class="campo"><label for="e-estado">Mi estante</label><select name="estado" id="e-estado">{% for k, v in estados %}<option value="{{ k }}"{% if entrada.estado == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+    <div class="par"><div class="campo"><label for="e-cap">Capítulo</label><input type="number" id="e-cap" name="capitulo" min="0" max="99999" step="0.1" value="{{ entrada.capitulo|crudo }}"></div>
+    <div class="campo"><label for="e-nota">Nota</label><select name="nota" id="e-nota"><option value="">Sin nota</option>{% for i in notas %}<option{% if entrada.nota == i %} selected{% endif %}>{{ i }}</option>{% endfor %}</select></div></div>
+    <button class="boton">{% if entrada %}Guardar{% else %}Poner en mi estante{% endif %}</button>
+    {% if entrada %}<button class="enlace" name="quitar" value="1">Quitar</button>{% endif %}
+  </form>
+  {% else %}<a class="boton ancho-total" href="{% url 'entrar' %}?next={{ request.path|urlencode }}">Poner en mi estante</a>{% endif %}{% endif %}
+  <dl class="datos-ficha">
+    <dt>Tipo</dt><dd>{{ novela.get_tipo_display }}</dd>
+    <dt>Origen</dt><dd>{{ novela.get_origen_display }}{% if novela.anio %}, {{ novela.anio }}{% endif %}</dd>
+    <dt>Estado</dt><dd>{{ novela.get_estado_display }}{% if novela.capitulos_origen %}, {{ novela.capitulos_origen }} capítulos{% endif %}</dd>
+    <dt>Traducción</dt><dd>{% if novela.traduccion_completa %}Completa{% else %}En marcha{% endif %}</dd>
+    {% with p=novela.autores.all %}{% if p %}<dt>Autor</dt><dd>{% for a in p %}<a href="{{ a.get_absolute_url }}">{{ a }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}{% endwith %}
+    {% with p=novela.artistas.all %}{% if p %}<dt>Ilustración</dt><dd>{% for a in p %}<a href="{{ a.get_absolute_url }}">{{ a }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}{% endwith %}
+  </dl>
+</div>
+<div class="ficha-cuerpo">
+  <h1>{{ novela }}</h1>
+  {% if novela.lista_otros_titulos %}<p class="otros">{{ novela.lista_otros_titulos|join:" · " }}</p>{% endif %}
+  <p class="cifras"><span><b>{% if novela.notas %}{{ novela.nota_media|num }}{% else %}Sin nota{% endif %}</b>{% if novela.notas %} de 5, {{ novela.notas }} voto{{ novela.notas|pluralize }}{% endif %}</span><span><b>{{ novela.lectores|intcomma }}</b> lector{{ novela.lectores|pluralize:"es" }}</span><span><b>{{ novela.num_lanzamientos|intcomma }}</b> capítulo{{ novela.num_lanzamientos|pluralize }}</span></p>
+  {% if entrada and entrada.nuevos %}<p><a class="boton" href="{% url 'seguir_leyendo' novela.slug %}">Seguir por donde ibas</a> <span class="suave">Te faltan {{ entrada.nuevos }} cap.</span></p>
+  {% elif primero and not entrada %}<p><a class="boton claro" href="{% url 'ir' primero.pk %}" target="_blank" rel="nofollow noopener">Empezar por {{ primero.codigo }}</a></p>{% endif %}
+  <div class="sinopsis">{{ novela.sinopsis|linebreaks }}</div>
+  <p class="generos">{% for g in novela.generos.all %}<a href="{{ g.get_absolute_url }}">{{ g }}</a>{% endfor %}</p>
+  {% with es=novela.etiquetas.all %}{% if es %}<p class="etiquetas">{% for e in es %}<a href="{{ e.get_absolute_url }}">{{ e }}</a>{% endfor %}</p>{% endif %}{% endwith %}
+  {% if relaciones %}<p class="relaciones">{% for r in relaciones %}<span>{{ r.get_tipo_display }}: <a href="{{ r.destino.get_absolute_url }}">{{ r.destino }}</a></span>{% endfor %}</p>{% endif %}
+  {% anuncio "ficha" %}
+
+  <section id="capitulos"><div class="titular"><h2>Capítulos</h2>{% if novela.revision == "publicado" %}<a href="{% url 'proponer_capitulo' novela.slug %}">Añadir capítulo</a>{% endif %}</div>
+  {% if grupos|length > 1 %}<nav class="pestanas" aria-label="Grupo"><a href="?#capitulos"{% if not grupo_elegido %} aria-current="true"{% endif %}>Todos</a>{% for g in grupos %}<a href="?grupo={{ g.slug }}#capitulos"{% if grupo_elegido == g.slug %} aria-current="true"{% endif %}>{{ g }}</a>{% endfor %}</nav>{% endif %}
+  {% if pagina.object_list %}<ul class="recibos caps">{% for l in pagina %}<li{% if entrada and l.capitulo <= entrada.capitulo %} class="leido"{% endif %}>
+    <a class="talon" href="{% url 'ir' l.pk %}" target="_blank" rel="nofollow noopener">{{ l.codigo }}</a>
+    <span class="quien">{% if l.grupo and l.grupo.revision == "publicado" %}<a href="{{ l.grupo.get_absolute_url }}">{{ l.grupo }}</a>{% else %}Sin grupo{% endif %}</span>
+    <time datetime="{{ l.fecha|date:'c' }}">{{ l.fecha|date:"j M Y" }}</time>
+    {% if user.is_authenticated %}{% if entrada and l.capitulo <= entrada.capitulo %}<span class="hecho">Leído</span>{% else %}<form method="post" action="{% url 'estante_guardar' novela.slug %}">{% csrf_token %}<input type="hidden" name="capitulo" value="{{ l.capitulo|crudo }}"><input type="hidden" name="volver" value="{{ request.get_full_path }}#capitulos"><button class="enlace" aria-label="Marcar leído hasta {{ l.codigo }}">Voy por aquí</button></form>{% endif %}{% endif %}
+  </li>{% endfor %}</ul>{% include "inc/paginas.html" with ancla="#capitulos" %}
+  {% else %}<p class="vacio">Todavía no hay capítulos. Si sabes quién la traduce, añade el primero.</p>{% endif %}</section>
+
+  <section id="resenas"><div class="titular"><h2>Reseñas</h2>{% if novela.revision == "publicado" %}<a href="{% url 'resena_editar' novela.slug %}">{% if mi_resena %}Editar la mía{% else %}Escribir reseña{% endif %}</a>{% endif %}</div>
+  {% if novela.notas %}<table class="reparto"><caption class="oculto">Reparto de notas</caption>{% for i, c, pct in reparto %}<tr><th scope="row">{{ i }}</th><td><span style="width:{{ pct }}%"></span></td><td>{{ c }}</td></tr>{% endfor %}</table>{% endif %}
+  {% for r in resenas %}<article class="resena" id="resena-{{ r.pk }}">
+    <header><a href="{{ r.usuario.get_absolute_url }}">{{ r.usuario.username }}</a> <b>{{ r.nota }} de 5</b> <span class="suave">leído hasta c{{ r.capitulo|num }} · {{ r.creado|date:"j M Y" }}</span></header>
+    {% if r.spoiler %}<details><summary>Contiene spoilers. Mostrar</summary>{{ r.texto|linebreaks }}</details>{% else %}{{ r.texto|linebreaks }}{% endif %}
+    <footer>{% if user.is_authenticated and r.usuario_id != user.pk %}<form method="post" action="{% url 'resena_util' r.pk %}">{% csrf_token %}<button class="enlace" aria-pressed="{{ r.me_sirvio|yesno:'true,false' }}">{% if r.me_sirvio %}Me sirvió ✓{% else %}Me sirvió{% endif %}</button></form>{% endif %}{% if r.num_utiles %}<span class="suave">Útil para {{ r.num_utiles }}</span>{% endif %}<a class="suave" href="{% url 'aviso' %}?motivo=resena&amp;pagina={{ r.get_absolute_url|urlencode:'' }}" rel="nofollow">Denunciar</a></footer>
+  </article>{% empty %}<p class="vacio">Nadie la ha reseñado aún.</p>{% endfor %}</section>
+
+  {% if listas or form_lista %}<section><h2>En listas</h2>{% if listas %}<ul class="simple">{% for l in listas %}<li><a href="{{ l.get_absolute_url }}">{{ l }}</a> <span class="suave">de {{ l.usuario.username }}</span></li>{% endfor %}</ul>{% endif %}
+  {% if form_lista and novela.revision == "publicado" %}{% if form_lista.lista.field.queryset.exists %}<details><summary>Añadir a una lista mía</summary><form method="post" action="{% url 'lista_anadir' novela.slug %}">{% csrf_token %}{% include "inc/campos.html" with form=form_lista %}<button class="boton">Añadir</button></form></details>{% else %}<p><a href="{% url 'lista_nueva' %}">Crear mi primera lista</a></p>{% endif %}{% endif %}</section>{% endif %}
+
+  {% if parecidas %}<section><h2>Del mismo pasillo</h2><div class="hilera">{% for n in parecidas %}<a href="{{ n.get_absolute_url }}">{% portada n %}<span>{{ n.titulo }}</span></a>{% endfor %}</div></section>{% endif %}
+  <p class="suave"><a href="{% url 'aviso' %}?motivo=correccion&amp;pagina={{ request.path|urlencode:'' }}" rel="nofollow">Corregir datos o avisar de un enlace caído</a></p>
+</div></div>{% endblock %}

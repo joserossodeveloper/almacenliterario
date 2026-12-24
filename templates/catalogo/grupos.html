@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block titulo %}Grupos de traducción · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<div class="titular"><h1>Grupos de traducción</h1><a href="{% url 'proponer_grupo' %}">Añadir un grupo</a></div>
+{% if pagina.object_list %}<div class="desliza"><table class="tabla"><thead><tr><th>Grupo</th><th class="n">Últimos 30 días</th><th class="n">Capítulos</th></tr></thead><tbody>{% for g in pagina %}<tr><td><a href="{{ g.get_absolute_url }}">{{ g }}</a></td><td class="n">{{ g.caps_mes }}</td><td class="n">{{ g.caps }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="vacio">Todavía no hay grupos.</p>{% endif %}
+{% include "inc/paginas.html" %}{% endblock %}

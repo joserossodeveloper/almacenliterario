@@ -1,0 +1,9 @@
+{% if form.non_field_errors %}<div class="error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+{% for c in form.hidden_fields %}{{ c }}{% endfor %}
+{% for c in form.visible_fields %}{% if c.name == "sitio" %}{{ c }}{% else %}
+<div class="campo{% if c.widget_type == 'checkbox' %} casilla{% endif %}{% if c.errors %} mal{% endif %}">
+{% if c.widget_type == "checkbox" %}<label>{{ c }} {{ c.label }}</label>
+{% elif c.widget_type == "checkboxselectmultiple" %}<fieldset><legend>{{ c.label }}</legend><div class="opciones">{% for o in c %}<label>{{ o.tag }} {{ o.choice_label }}</label>{% endfor %}</div></fieldset>
+{% else %}<label for="{{ c.id_for_label }}">{{ c.label }}{% if not c.field.required %} <small>(opcional)</small>{% endif %}</label>{{ c }}{% endif %}
+{% if c.help_text %}<div class="ayuda" id="{{ c.auto_id }}_helptext">{{ c.help_text|safe }}</div>{% endif %}{{ c.errors }}
+</div>{% endif %}{% endfor %}

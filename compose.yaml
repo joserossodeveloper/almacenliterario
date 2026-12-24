@@ -1,0 +1,35 @@
+services:
+  web:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://almacen:${POSTGRES_PASSWORD}@db/almacen
+      CABECERA_IP: HTTP_X_FORWARDED_FOR
+    volumes: [datos:/datos]
+    depends_on:
+      db: {condition: service_healthy}
+    restart: unless-stopped
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: almacen
+      POSTGRES_DB: almacen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [base:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U almacen"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMINIO: ${DOMINIO}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - datos:/datos:ro
+      - caddy:/data
+    depends_on: [web]
+    restart: unless-stopped
+volumes: {datos: {}, base: {}, caddy: {}}

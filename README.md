@@ -1,0 +1,57 @@
+# almacenliterario
+
+Índice de novelas traducidas al español: fichas, capítulos enlazados a la web de cada grupo,
+estante personal, reseñas, listas, clasificación y publicidad. Hecho con Django.
+
+## Probarlo en tu PC
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # en Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+export DEBUG=1                   # en Windows (PowerShell): $env:DEBUG=1
+python manage.py migrate
+python manage.py datos_demo      # opcional: novelas inventadas
+python manage.py createsuperuser
+python manage.py runserver
+```
+
+Abre <http://localhost:8000>. El panel de administración está en `/trastienda/`.
+Pruebas: `DEBUG=1 python manage.py test --parallel`.
+
+## Publicarlo
+
+En un servidor con Docker y el dominio apuntando a él:
+
+```bash
+cp .env.ejemplo .env             # y rellénalo
+docker compose up -d --build
+docker compose exec web python manage.py createsuperuser
+```
+
+Caddy saca el certificado HTTPS. Haz copias de los volúmenes `base` y `datos` (portadas).
+Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
+
+## Día a día
+
+- **Revisar envíos:** el número junto a «Trastienda» cuenta lo pendiente. En cada listado,
+  filtra por «Pendiente», selecciona y usa «Publicar» o «Rechazar».
+- **Colaboradores:** marca «colaborador de confianza» en un usuario y lo que envíe se publica solo.
+- **Anuncios:** Trastienda → Anuncios (solo superusuarios). Espacios: cabecera, lateral, listado
+  y ficha. No salen en fichas para adultos, ni a quien tiene activado el contenido adulto o
+  «sin anuncios».
+
+## Antes de activar la publicidad
+
+- Si tienes visitas de Europa, activa en AdSense el mensaje de consentimiento (CMP certificada).
+- Revisa los textos de privacidad, condiciones y derechos en `templates/paginas/`: son una base,
+  no asesoría legal.
+
+## Estructura
+
+| Carpeta | Qué hay |
+|---|---|
+| `catalogo/` | Novelas, capítulos, grupos, reseñas, listas, búsqueda, clasificación |
+| `cuentas/` | Usuarios, estante, perfil |
+| `anuncios/` | Espacios publicitarios |
+| `templates/`, `static/` | Diseño |

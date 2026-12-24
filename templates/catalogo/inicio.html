@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% load almacen anuncios %}
+{% block contenido %}
+<div class="dos">
+<div>
+  <div class="titular"><h1>Capítulos recién llegados</h1>
+  {% if user.is_authenticated %}<nav class="pestanas" aria-label="Filtrar"><a href="{% url 'inicio' %}"{% if not solo_mias %} aria-current="true"{% endif %}>Todos</a><a href="?mias=1"{% if solo_mias %} aria-current="true"{% endif %}>De mi estante</a></nav>{% endif %}</div>
+  {% include "inc/capitulos.html" %}
+  {% if not pagina.object_list %}<div class="vacio"><p>{% if solo_mias %}Ninguna novela de tu estante tiene capítulos todavía.{% else %}Todavía no hay capítulos.{% endif %}</p><a class="boton" href="{% url 'explorar' %}">Explorar novelas</a></div>{% endif %}
+  {% include "inc/paginas.html" %}
+</div>
+<aside class="lado">
+  <section><h2>Lo más leído esta semana</h2><ol class="cortos">{% for n in populares %}<li><a href="{{ n.get_absolute_url }}">{% portada n %}<span>{{ n.titulo }}<small>{{ n.get_origen_display }}{% if n.notas %} · {{ n.nota_media|num }} de 5{% endif %}</small></span></a></li>{% endfor %}</ol><p><a href="{% url 'clasificacion' %}">Clasificación completa</a></p></section>
+  {% anuncio "lateral" %}
+  <section><h2>Nuevas en el almacén</h2><div class="rejilla">{% for n in nuevas %}<a href="{{ n.get_absolute_url }}" aria-label="{{ n.titulo }}">{% portada n %}</a>{% endfor %}</div></section>
+</aside>
+</div>{% endblock %}

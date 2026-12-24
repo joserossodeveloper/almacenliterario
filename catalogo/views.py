@@ -1,0 +1,500 @@
+from datetime import timedelta
+from decimal import Decimal, InvalidOperation
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
+from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q
+from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_POST
+
+from cuentas.models import Entrada
+
+from . import servicios
+from .forms import (
+    AvisoForm, EnListaForm, ExplorarForm, GrupoForm, LanzamientoForm, ListaForm, NovelaForm,
+    ResenaForm,
+)
+from .models import (
+    EnLista, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Moderado, Novela, Persona, Resena,
+)
+
+
+# ---------- utilidades ----------
+
+def paginar(request, qs, por_pagina):
+    return Paginator(qs, por_pagina).get_page(request.GET.get("p"))
+
+
+def volver(request, defecto):
+    destino = request.POST.get("volver", "")
+    if url_has_allowed_host_and_scheme(destino, {request.get_host()}, request.is_secure()):
+        return redirect(destino)
+    return redirect(defecto)
+
+
+def ip(request):
+    return request.META.get(settings.CABECERA_IP or "REMOTE_ADDR") or request.META["REMOTE_ADDR"]
+
+
+def limite_envios(request, form):
+    """Frena el envío masivo. Devuelve True si hay que rechazarlo."""
+    quien = request.user.pk if request.user.is_authenticated else ip(request)
+    if getattr(request.user, "publica_directo", False):
+        return False
+    if servicios.supera_limite(f"envio:{quien}", 30, 3600):
+        form.add_error(None, "Has enviado muchas cosas en poco tiempo. Prueba dentro de una hora.")
+        return True
+    return False
+
+
+def novela_o_404(request, slug):
+    """Las pendientes solo las ven quien las envió y el equipo."""
+    novela = get_object_or_404(Novela, slug=slug)
+    if novela.revision != Moderado.Revision.PUBLICADO:
+        u = request.user
+        if not (u.is_authenticated and (u.is_staff or novela.enviado_por_id == u.pk)):
+            raise Http404
+    return novela
+
+
+def publicada_o_404(slug):
+    return get_object_or_404(Novela, slug=slug, revision=Moderado.Revision.PUBLICADO)
+
+
+# ---------- portada y listados ----------
+
+def inicio(request):
+    solo_mias = request.GET.get("mias") == "1" and request.user.is_authenticated
+    qs = Lanzamiento.objects.visibles(request.user).select_related("novela", "grupo")
+    if solo_mias:
+        qs = qs.filter(novela__in=request.user.entradas.exclude(estado="dejada").values("novela"))
+    base = Novela.objects.visibles(request.user)
+    return render(request, "catalogo/inicio.html", {
+        "pagina": paginar(request, qs, 40),
+        "solo_mias": solo_mias,
+        "populares": servicios.con_popularidad(base, 7).order_by("-popularidad", "-lectores")[:8],
+        "nuevas": base.order_by("-creado")[:6],
+    })
+
+
+def explorar(request):
+    form = ExplorarForm(request.GET)
+    form.is_valid()
+    d = form.cleaned_data
+    qs = Novela.objects.visibles(request.user)
+    if d.get("q"):
+        qs = servicios.buscar(qs, d["q"])
+    for campo in ("tipo", "origen", "estado"):
+        if d.get(campo):
+            qs = qs.filter(**{campo: d[campo]})
+    if d.get("caps"):
+        qs = qs.filter(num_lanzamientos__gte=d["caps"])
+    if d.get("nota"):
+        qs = qs.filter(nota_media__gte=d["nota"])
+    if d.get("completa"):
+        qs = qs.filter(traduccion_completa=True)
+    if d.get("g"):
+        if d.get("modo") == "o":
+            qs = qs.filter(generos__in=d["g"]).distinct()
+        else:
+            for genero in d["g"]:
+                qs = qs.filter(generos=genero)
+    if d.get("gx"):
+        qs = qs.exclude(generos__in=d["gx"])
+    for etiqueta in d.get("etiqueta") or []:
+        qs = qs.filter(etiquetas=etiqueta)
+    if d.get("fuera") and request.user.is_authenticated:
+        qs = qs.exclude(entradas__usuario=request.user)
+    orden = d.get("orden") or "lectores"
+    qs = qs.order_by(*ExplorarForm.ORDENES[orden][1]).prefetch_related("generos")
+    mas = {g.slug for g in d.get("g") or []}
+    menos = {g.slug for g in d.get("gx") or []}
+    return render(request, "catalogo/explorar.html", {
+        "form": form, "pagina": paginar(request, qs, 24),
+        "generos": [
+            (g, "si" if g.slug in mas else "no" if g.slug in menos else "")
+            for g in Genero.objects.all()
+        ],
+        "etiquetas_elegidas": d.get("etiqueta") or [],
+        "etiquetas": Etiqueta.objects.annotate(
+            n=Count("novelas", filter=Q(novelas__revision="publicado"))
+        ).filter(n__gt=0).order_by("-n", "nombre")[:200],
+        "filtrado": any(v for k, v in d.items() if k not in ("orden", "modo")),
+    })
+
+
+def sugerencias(request):
+    q = request.GET.get("q", "").strip()
+    if len(q) < 2:
+        return JsonResponse({"novelas": []})
+    qs = servicios.buscar(Novela.objects.visibles(request.user), q).order_by("-lectores")[:7]
+    return JsonResponse({"novelas": [
+        {"titulo": n.titulo, "url": n.get_absolute_url(), "origen": n.get_origen_display()}
+        for n in qs
+    ]})
+
+
+PERIODOS = {"semana": ("Esta semana", 7), "mes": ("Este mes", 30), "siempre": ("De siempre", 0),
+            "nota": ("Mejor nota", 0)}
+
+
+def clasificacion(request, periodo="semana"):
+    if periodo not in PERIODOS:
+        raise Http404
+    qs = Novela.objects.visibles(request.user).prefetch_related("generos")
+    if periodo == "siempre":
+        qs = qs.order_by("-lectores", "-nota_media", "titulo")
+    elif periodo == "nota":
+        # Con pocas notas la media engaña: se acerca a 3 hasta reunir suficientes (peso 5).
+        qs = qs.filter(notas__gt=0).annotate(
+            ajustada=(F("nota_media") * F("notas") + 15.0) / (F("notas") + 5.0)
+        ).order_by("-ajustada", "-notas", "titulo")
+    else:
+        qs = servicios.con_popularidad(qs, PERIODOS[periodo][1]).order_by(
+            "-popularidad", "-lectores", "titulo")
+    return render(request, "catalogo/clasificacion.html", {
+        "pagina": paginar(request, qs, 25), "periodo": periodo,
+        "periodos": [(k, v[0]) for k, v in PERIODOS.items()],
+    })
+
+
+def _coleccion(request, qs, **extra):
+    qs = qs.order_by("-lectores", "titulo").prefetch_related("generos")
+    return render(request, "catalogo/coleccion.html", {"pagina": paginar(request, qs, 24), **extra})
+
+
+def genero(request, slug):
+    g = get_object_or_404(Genero, slug=slug)
+    return _coleccion(request, Novela.objects.visibles(request.user).filter(generos=g),
+                      titulo=f"Novelas de {g.nombre.lower()}", texto=g.descripcion)
+
+
+def etiqueta(request, slug):
+    e = get_object_or_404(Etiqueta, slug=slug)
+    return _coleccion(request, Novela.objects.visibles(request.user).filter(etiquetas=e),
+                      titulo=f"Etiqueta: {e.nombre}")
+
+
+def persona(request, slug):
+    p = get_object_or_404(Persona, slug=slug)
+    qs = Novela.objects.visibles(request.user).filter(Q(autores=p) | Q(artistas=p)).distinct()
+    return _coleccion(request, qs, titulo=p.nombre, texto="Novelas que escribe o ilustra.")
+
+
+# ---------- ficha ----------
+
+def novela(request, slug):
+    n = novela_o_404(request, slug)
+    if n.adulta and not getattr(request.user, "ver_adulto", False) and not request.session.get("adulto"):
+        if request.method == "POST":
+            request.session["adulto"] = True
+            return redirect(n)
+        return render(request, "catalogo/adulto.html", {"novela": n, "sin_anuncios": True})
+    if n.revision == Moderado.Revision.PUBLICADO:
+        servicios.contar_visita(request, n)
+
+    lanzamientos = n.lanzamientos.filter(
+        revision="publicado", fecha__lte=timezone.now()
+    ).select_related("grupo")
+    grupos = Grupo.objects.filter(
+        pk__in=lanzamientos.order_by().values("grupo"), revision="publicado")
+    grupo_elegido = request.GET.get("grupo", "")
+    if grupo_elegido:
+        lanzamientos = lanzamientos.filter(grupo__slug=grupo_elegido)
+
+    entrada = mia = None
+    resenas = n.resenas.filter(oculta=False).select_related("usuario").annotate(
+        num_utiles=Count("utiles")).order_by("-num_utiles", "-creado")
+    if request.user.is_authenticated:
+        entrada = n.entradas.filter(usuario=request.user).first()
+        mia = n.resenas.filter(usuario=request.user).first()
+        resenas = resenas.annotate(me_sirvio=Exists(
+            Resena.utiles.through.objects.filter(resena=OuterRef("pk"), usuario=request.user)))
+    total = n.entradas.exclude(nota=None).count()
+    cuenta = dict(n.entradas.exclude(nota=None).order_by().values_list("nota").annotate(Count("id")))
+    return render(request, "catalogo/novela.html", {
+        "novela": n,
+        "pagina": paginar(request, lanzamientos.order_by("-capitulo", "-fecha"), 30),
+        "primero": lanzamientos.order_by("capitulo", "fecha").first(),
+        "grupos": grupos, "grupo_elegido": grupo_elegido,
+        "entrada": entrada, "estados": Entrada.Estado.choices, "notas": [5, 4, 3, 2, 1],
+        "resenas": resenas[:30], "mi_resena": mia,
+        "reparto": [(i, cuenta.get(i, 0), round(100 * cuenta.get(i, 0) / total) if total else 0)
+                    for i in range(5, 0, -1)],
+        "relaciones": n.relaciones.filter(
+            destino__in=Novela.objects.visibles(request.user)).select_related("destino"),
+        "parecidas": servicios.parecidas(n, request.user),
+        "listas": n.listas.filter(publica=True).select_related("usuario")[:5],
+        "form_lista": EnListaForm(usuario=request.user) if request.user.is_authenticated else None,
+        "sin_anuncios": n.adulta,
+    })
+
+
+def ir(request, pk):
+    """Cuenta el clic y manda al lector a la web del grupo."""
+    lan = get_object_or_404(
+        Lanzamiento, pk=pk, revision="publicado", novela__revision="publicado")
+    Lanzamiento.objects.filter(pk=pk).update(clics=F("clics") + 1)
+    respuesta = HttpResponseRedirect(lan.url)
+    respuesta["X-Robots-Tag"] = "noindex, nofollow"
+    return respuesta
+
+
+def al_azar(request):
+    n = Novela.objects.visibles(request.user).order_by("?").first()
+    return redirect(n or "explorar")
+
+
+# ---------- estante ----------
+
+def _capitulo(valor):
+    try:
+        c = Decimal(str(valor).replace(",", ".")).quantize(Decimal("0.1"))
+    except (InvalidOperation, ValueError):
+        return None
+    return c if c.is_finite() and 0 <= c < 100000 else None
+
+
+@login_required
+@require_POST
+def estante_guardar(request, slug):
+    n = publicada_o_404(slug)
+    if request.POST.get("quitar"):
+        n_borradas, _ = Entrada.objects.filter(usuario=request.user, novela=n).delete()
+        if n_borradas:
+            messages.success(request, f"«{n}» ya no está en tu estante.")
+        return volver(request, n)
+    entrada = Entrada.objects.filter(usuario=request.user, novela=n).first() or Entrada(
+        usuario=request.user, novela=n)
+    if request.POST.get("estado") in Entrada.Estado.values:
+        entrada.estado = request.POST["estado"]
+    if "capitulo" in request.POST:
+        c = _capitulo(request.POST["capitulo"] or 0)
+        if c is None:
+            messages.error(request, "El capítulo tiene que ser un número.")
+            return volver(request, n)
+        entrada.capitulo = c
+    if "nota" in request.POST:
+        nota = request.POST["nota"]
+        entrada.nota = int(nota) if nota in ("1", "2", "3", "4", "5") else None
+    entrada.save()
+    # La reseña muestra la misma nota: que no se contradigan.
+    if entrada.nota:
+        Resena.objects.filter(usuario=request.user, novela=n).update(nota=entrada.nota)
+    messages.success(request, f"Guardado: «{n}», {entrada.get_estado_display().lower()}.")
+    return volver(request, n)
+
+
+@login_required
+def seguir_leyendo(request, slug):
+    """Abre el primer capítulo que al lector le falta."""
+    entrada = get_object_or_404(Entrada, usuario=request.user, novela__slug=slug)
+    lan = entrada.novela.lanzamientos.filter(
+        revision="publicado", novela__revision="publicado", fecha__lte=timezone.now(),
+        capitulo__gt=entrada.capitulo,
+    ).order_by("capitulo", "fecha").first()
+    if lan:
+        return redirect("ir", pk=lan.pk)
+    messages.info(request, "Vas al día: no hay capítulos después del tuyo.")
+    return redirect(entrada.novela)
+
+
+# ---------- reseñas ----------
+
+@login_required
+def resena_editar(request, slug):
+    n = publicada_o_404(slug)
+    actual = Resena.objects.filter(novela=n, usuario=request.user).first()
+    if request.method == "POST" and request.POST.get("borrar"):
+        if actual:
+            actual.delete()
+            messages.success(request, "Reseña borrada.")
+        return redirect(n)
+    entrada = Entrada.objects.filter(novela=n, usuario=request.user).first()
+    inicial = {} if actual or not entrada else {"nota": entrada.nota, "capitulo": entrada.capitulo}
+    form = ResenaForm(request.POST or None, instance=actual, initial=inicial)
+    if request.method == "POST" and form.is_valid() and not limite_envios(request, form):
+        form.instance.novela, form.instance.usuario = n, request.user
+        r = form.save()
+        if entrada:
+            entrada.nota = r.nota
+            entrada.save()
+        else:
+            Entrada.objects.create(
+                usuario=request.user, novela=n, nota=r.nota, capitulo=r.capitulo)
+        messages.success(request, "Reseña publicada.")
+        return redirect(r)
+    return render(request, "catalogo/formulario.html", {
+        "form": form, "titulo": f"Reseña de {n}", "boton": "Publicar reseña", "volver_a": n,
+        "borrable": actual, "texto": "Si cuentas algo importante de la trama, marca los spoilers.",
+    })
+
+
+@login_required
+@require_POST
+def resena_util(request, pk):
+    r = get_object_or_404(Resena, pk=pk, oculta=False, novela__revision="publicado")
+    if r.usuario_id != request.user.pk:
+        if r.utiles.filter(pk=request.user.pk).exists():
+            r.utiles.remove(request.user)
+        else:
+            r.utiles.add(request.user)
+    return redirect(r)
+
+
+# ---------- grupos ----------
+
+def grupos(request):
+    desde = timezone.now() - timedelta(days=30)
+    qs = Grupo.objects.filter(revision="publicado").annotate(
+        caps=Count("lanzamientos", filter=Q(lanzamientos__revision="publicado")),
+        caps_mes=Count("lanzamientos", filter=Q(
+            lanzamientos__revision="publicado", lanzamientos__fecha__gte=desde)),
+    ).order_by("-caps_mes", "nombre")
+    return render(request, "catalogo/grupos.html", {"pagina": paginar(request, qs, 50)})
+
+
+def grupo(request, slug):
+    g = get_object_or_404(Grupo, slug=slug, revision="publicado")
+    propios = Lanzamiento.objects.visibles(request.user).filter(grupo=g)
+    return render(request, "catalogo/grupo.html", {
+        "grupo": g,
+        "novelas": Novela.objects.visibles(request.user).filter(
+            pk__in=propios.order_by().values("novela")).order_by("-ultima_fecha")[:60],
+        "pagina": paginar(request, propios.select_related("novela", "grupo"), 30),
+    })
+
+
+# ---------- listas ----------
+
+def listas(request):
+    qs = Lista.objects.filter(publica=True).select_related("usuario").annotate(
+        n=Count("items")).filter(n__gt=0).order_by("-actualizado").prefetch_related(
+        Prefetch("novelas", Novela.objects.visibles(request.user)))
+    return render(request, "catalogo/listas.html", {"pagina": paginar(request, qs, 20)})
+
+
+def lista(request, slug):
+    l = get_object_or_404(Lista.objects.select_related("usuario"), slug=slug)
+    if not l.publica and l.usuario != request.user:
+        raise Http404
+    items = l.items.filter(
+        novela__in=Novela.objects.visibles(request.user)
+    ).select_related("novela").prefetch_related("novela__generos")
+    return render(request, "catalogo/lista.html", {"lista": l, "items": items})
+
+
+@login_required
+def lista_editar(request, slug=None):
+    actual = get_object_or_404(Lista, slug=slug, usuario=request.user) if slug else None
+    if actual and request.method == "POST" and request.POST.get("borrar"):
+        actual.delete()
+        messages.success(request, "Lista borrada.")
+        return redirect("perfil", request.user.username)
+    form = ListaForm(request.POST or None, instance=actual)
+    if request.method == "POST" and form.is_valid() and not limite_envios(request, form):
+        form.instance.usuario = request.user
+        l = form.save()
+        messages.success(request, "Lista guardada.")
+        return redirect(l)
+    return render(request, "catalogo/formulario.html", {
+        "form": form, "titulo": "Editar lista" if actual else "Nueva lista",
+        "boton": "Guardar lista", "volver_a": actual or "/listas/", "borrable": actual,
+        "texto": "" if actual else "Después, añade novelas desde la ficha de cada una.",
+    })
+
+
+@login_required
+@require_POST
+def lista_anadir(request, slug):
+    n = publicada_o_404(slug)
+    form = EnListaForm(request.POST, usuario=request.user)
+    if form.is_valid():
+        l = form.cleaned_data["lista"]
+        EnLista.objects.update_or_create(
+            lista=l, novela=n, defaults={"comentario": form.cleaned_data["comentario"]})
+        l.save(update_fields=["actualizado"])
+        messages.success(request, f"Añadida a «{l}».")
+    else:
+        messages.error(request, "Elige una de tus listas.")
+    return redirect(n)
+
+
+@login_required
+@require_POST
+def lista_quitar(request, pk):
+    item = get_object_or_404(EnLista, pk=pk, lista__usuario=request.user)
+    l = item.lista
+    item.delete()
+    return redirect(l)
+
+
+# ---------- envíos de los lectores ----------
+
+def _enviar(request, form, titulo, texto, boton, volver_a, al_publicar=None):
+    if request.method == "POST" and form.is_valid() and not limite_envios(request, form):
+        directo = request.user.publica_directo
+        form.instance.enviado_por = request.user
+        form.instance.revision = "publicado" if directo else "pendiente"
+        obj = form.save()
+        if directo:
+            messages.success(request, "Publicado.")
+            return redirect(al_publicar or obj)
+        messages.success(request, "Recibido. Aparecerá en cuanto alguien del equipo lo revise.")
+        return redirect(volver_a)
+    return render(request, "catalogo/formulario.html", {
+        "form": form, "titulo": titulo, "texto": texto, "boton": boton, "volver_a": volver_a})
+
+
+@login_required
+def proponer_novela(request):
+    return _enviar(
+        request, NovelaForm(request.POST or None, request.FILES or None), "Añadir una novela",
+        "Busca antes si ya está. Escribe la sinopsis con tus palabras.", "Enviar novela", "/explorar/")
+
+
+@login_required
+def proponer_grupo(request):
+    return _enviar(request, GrupoForm(request.POST or None), "Añadir un grupo de traducción",
+                   "", "Enviar grupo", "/grupos/")
+
+
+@login_required
+def proponer_capitulo(request, slug):
+    n = publicada_o_404(slug)
+    return _enviar(
+        request, LanzamientoForm(request.POST or None, novela=n), f"Añadir capítulo de {n}",
+        "Enlaza a la página del grupo o a la publicación oficial, nunca a copias.",
+        "Enviar capítulo", n.get_absolute_url(), al_publicar=n)
+
+
+def aviso(request):
+    form = AvisoForm(request.POST or None, initial={
+        "pagina": request.GET.get("pagina", "")[:300], "motivo": request.GET.get("motivo")})
+    if request.method == "POST" and form.is_valid() and not limite_envios(request, form):
+        if request.user.is_authenticated:
+            form.instance.usuario = request.user
+        form.save()
+        messages.success(request, "Gracias. Lo revisaremos.")
+        return redirect("inicio")
+    return render(request, "catalogo/formulario.html", {
+        "form": form, "titulo": "Avisar al equipo", "boton": "Enviar aviso", "volver_a": "/",
+        "texto": "Datos equivocados, enlaces caídos, reseñas fuera de lugar o derechos de autor."})
+
+
+# ---------- fijas ----------
+
+def pagina_fija(request, nombre):
+    return render(request, f"paginas/{nombre}.html", {"sin_anuncios": True})
+
+
+def robots(request):
+    lineas = ["User-agent: *", "Disallow: /ir/", "Disallow: /trastienda/", "Disallow: /cuenta/",
+              "Disallow: /al-azar/", "Disallow: /explorar/?", "",
+              f"Sitemap: {settings.ESQUEMA}://{settings.DOMINIO}/sitemap.xml"]
+    return HttpResponse("\n".join(lineas) + "\n", content_type="text/plain")

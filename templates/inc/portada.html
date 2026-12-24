@@ -1,0 +1,1 @@
+{% if novela.portada %}<img class="portada" src="{{ novela.portada.url }}" alt="" width="200" height="300"{% if not ansiosa %} loading="lazy"{% endif %}>{% else %}<span class="portada cajon tono{{ tono }}" aria-hidden="true"><span>{{ novela.titulo|truncatechars:60 }}</span><i>{{ novela.get_origen_display }}</i></span>{% endif %}

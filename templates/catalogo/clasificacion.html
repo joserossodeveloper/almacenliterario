@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% load anuncios %}
+{% block titulo %}Clasificación de novelas · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}
+<div class="titular"><h1>Clasificación</h1><nav class="pestanas" aria-label="Periodo">{% for k, v in periodos %}<a href="{% url 'clasificacion_periodo' k %}"{% if k == periodo %} aria-current="true"{% endif %}>{{ v }}</a>{% endfor %}</nav></div>
+<div class="tarjetas">{% for n in pagina %}{% with puesto=forloop.counter0|add:pagina.start_index %}{% include "inc/tarjeta.html" %}{% endwith %}{% if forloop.counter == 8 %}{% anuncio "listado" %}{% endif %}{% empty %}<p class="vacio">Todavía no hay datos para esta clasificación.</p>{% endfor %}</div>
+{% include "inc/paginas.html" %}{% endblock %}

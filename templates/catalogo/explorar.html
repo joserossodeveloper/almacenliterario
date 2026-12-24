@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% load almacen anuncios %}
+{% block titulo %}Explorar novelas · {{ NOMBRE_SITIO }}{% endblock %}
+{% block og %}{% if filtrado %}<meta name="robots" content="noindex, follow">{% endif %}{% endblock %}
+{% block contenido %}
+<h1>Explorar</h1>
+<div class="con-filtros">
+<form class="filtros" id="filtros">
+  <details open data-filtros><summary>Filtros</summary>
+  <div class="campo"><label for="{{ form.q.id_for_label }}">{{ form.q.label }}</label>{{ form.q }}</div>
+  <div class="campo"><label for="{{ form.orden.id_for_label }}">{{ form.orden.label }}</label>{{ form.orden }}</div>
+  <fieldset><legend>Géneros</legend><p class="ayuda">Toca una vez para incluir, dos para excluir.</p>
+  <div class="triples">{% for g, e in generos %}<button type="button" data-slug="{{ g.slug }}" data-estado="{{ e }}">{{ g }}</button>{% endfor %}</div>
+  <div class="campo">{{ form.modo.label_tag }}{{ form.modo }}</div></fieldset>
+  <div class="campo"><label for="etiquetas">Etiqueta</label><select name="etiqueta" id="etiquetas"><option value="">Cualquiera</option>{% for e in etiquetas %}<option value="{{ e.slug }}"{% if e in etiquetas_elegidas %} selected{% endif %}>{{ e }} ({{ e.n }})</option>{% endfor %}</select></div>
+  <div class="par"><div class="campo">{{ form.origen.label_tag }}{{ form.origen }}</div><div class="campo">{{ form.tipo.label_tag }}{{ form.tipo }}</div></div>
+  <div class="campo">{{ form.estado.label_tag }}{{ form.estado }}</div>
+  <div class="par"><div class="campo">{{ form.caps.label_tag }}{{ form.caps }}</div><div class="campo">{{ form.nota.label_tag }}{{ form.nota }}</div></div>
+  <div class="campo casilla"><label>{{ form.completa }} {{ form.completa.label }}</label></div>
+  {% if user.is_authenticated %}<div class="campo casilla"><label>{{ form.fuera }} {{ form.fuera.label }}</label></div>{% endif %}
+  <div class="acciones"><button class="boton">Aplicar</button>{% if filtrado %}<a href="{% url 'explorar' %}">Quitar filtros</a>{% endif %}</div>
+  </details>
+</form>
+<div>
+  <p class="total" role="status">{{ pagina.paginator.count }} novela{{ pagina.paginator.count|pluralize }}</p>
+  <div class="tarjetas">{% for n in pagina %}{% include "inc/tarjeta.html" %}{% if forloop.counter == 8 %}{% anuncio "listado" %}{% endif %}{% endfor %}</div>
+  {% if not pagina.object_list %}<div class="vacio"><p>Nada coincide con esos filtros. Quita alguno, o añade la novela si falta.</p><a class="boton" href="{% url 'proponer_novela' %}">Añadir una novela</a></div>{% endif %}
+  {% include "inc/paginas.html" %}
+</div></div>{% endblock %}

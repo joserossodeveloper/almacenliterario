@@ -1,0 +1,7 @@
+{% load almacen %}{% regroup pagina by fecha|dia as dias %}
+{% for d in dias %}<section class="dia"><h2>{{ d.grouper }}</h2>
+<ul class="recibos">{% for l in d.list %}<li>
+<a class="nombre" href="{{ l.novela.get_absolute_url }}">{{ l.novela }}</a>
+<a class="talon" href="{% url 'ir' l.pk %}" target="_blank" rel="nofollow noopener">{{ l.codigo }}</a>
+<span class="quien">{% if l.grupo and l.grupo.revision == "publicado" %}<a href="{{ l.grupo.get_absolute_url }}">{{ l.grupo }}</a>{% else %}Sin grupo{% endif %}</span>
+</li>{% endfor %}</ul></section>{% endfor %}
