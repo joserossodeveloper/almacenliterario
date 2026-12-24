@@ -1,0 +1,95 @@
+"""Panel del equipo: revisar envíos con un toque y ver cómo va el sitio."""
+from datetime import timedelta
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.db.models import Sum
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from cuentas.models import Entrada, Usuario
+
+from .models import Aviso, BusquedaFallida, Grupo, Lanzamiento, Novela, Resena, Visita
+
+MODELOS = {"novela": Novela, "grupo": Grupo, "capitulo": Lanzamiento, "aviso": Aviso}
+
+
+def equipo(vista):
+    @login_required
+    def dentro(request, *args, **kwargs):
+        u = request.user
+        if not (u.is_staff and u.has_perms([
+                f"catalogo.change_{m._meta.model_name}" for m in MODELOS.values()])):
+            raise PermissionDenied
+        return vista(request, *args, **kwargs)
+    return dentro
+
+
+@equipo
+def panel(request):
+    hoy, ahora = timezone.localdate(), timezone.now()
+    cifras = []
+    for nombre, dias in (("Hoy", 1), ("7 días", 7), ("30 días", 30)):
+        desde = ahora - timedelta(days=dias)
+        cifras.append((
+            nombre,
+            Visita.objects.filter(dia__gt=hoy - timedelta(days=dias)).aggregate(t=Sum("total"))["t"] or 0,
+            Usuario.objects.filter(date_joined__gte=desde).count(),
+            Entrada.objects.filter(creado__gte=desde).count(),
+            Resena.objects.filter(creado__gte=desde).count(),
+            Lanzamiento.objects.filter(creado__gte=desde, revision="publicado").count(),
+        ))
+    pendientes = {"revision": "pendiente"}
+    return render(request, "catalogo/panel.html", {
+        "novelas": Novela.objects.filter(**pendientes).select_related("enviado_por").prefetch_related(
+            "autores", "generos").order_by("creado")[:20],
+        "grupos": Grupo.objects.filter(**pendientes).select_related("enviado_por").order_by("creado")[:20],
+        "capitulos": Lanzamiento.objects.filter(**pendientes).select_related(
+            "novela", "grupo", "enviado_por").order_by("novela__titulo", "capitulo")[:100],
+        "avisos": Aviso.objects.filter(resuelto=False).select_related("usuario").order_by("creado")[:30],
+        "cifras": cifras, "feeds": Grupo.objects.exclude(feed="").order_by("nombre"),
+        "busquedas": BusquedaFallida.objects.order_by("-veces", "-ultima")[:15],
+        "mas_clics": Novela.objects.annotate(clics=Sum("lanzamientos__clics")).filter(
+            clics__gt=0).order_by("-clics")[:10],
+        "sin_anuncios": True,
+    })
+
+
+@equipo
+@require_POST
+def revisar(request, tipo):
+    if tipo not in MODELOS:
+        raise Http404
+    ids = [i for i in request.POST.getlist("id") if i.isdigit()]
+    accion = request.POST.get("accion")
+    if tipo == "aviso":
+        Aviso.objects.filter(pk__in=ids).update(resuelto=True)
+        messages.success(request, "Aviso resuelto.")
+    elif accion in ("publicado", "rechazado"):
+        n = 0
+        # Uno a uno: así se recalculan contadores y salen los avisos a los lectores.
+        for obj in MODELOS[tipo].objects.filter(pk__in=ids, revision="pendiente"):
+            obj.revision = accion
+            obj.save()
+            n += 1
+        messages.success(request, f"{'Publicados' if accion == 'publicado' else 'Rechazados'}: {n}.")
+    return redirect("panel")
+
+
+@equipo
+@require_POST
+def leer_feed(request, pk):
+    from .feeds import indice_titulos, traer
+    g = get_object_or_404(Grupo.objects.exclude(feed=""), pk=pk)
+    try:
+        nuevos, dudosos = traer(g, indice_titulos())
+        estado = f"Sin reconocer ({len(dudosos)}): " + " · ".join(dudosos[:5]) if dudosos else ""
+        messages.success(request, f"{g}: {nuevos} capítulos nuevos.")
+    except Exception as e:
+        estado = f"No se pudo leer: {e}"
+        messages.error(request, f"{g}: no se pudo leer el feed.")
+    Grupo.objects.filter(pk=pk).update(feed_leido=timezone.now(), feed_estado=estado[:500])
+    return redirect("panel")

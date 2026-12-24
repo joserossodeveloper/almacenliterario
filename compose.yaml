@@ -9,6 +9,15 @@ services:
     depends_on:
       db: {condition: service_healthy}
     restart: unless-stopped
+  tareas:  # trae capítulos de los feeds cada media hora
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://almacen:${POSTGRES_PASSWORD}@db/almacen
+    command: sh -c "while true; do sleep 60; python manage.py traer_capitulos; python manage.py clearsessions; sleep 1740; done"
+    depends_on:
+      db: {condition: service_healthy}
+    restart: unless-stopped
   db:
     image: postgres:17
     environment:

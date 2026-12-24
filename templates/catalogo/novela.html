@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% load almacen anuncios humanize %}
 {% block titulo %}{{ novela }} en español · {{ NOMBRE_SITIO }}{% endblock %}
 {% block descripcion %}{{ novela.sinopsis|truncatechars:155 }}{% endblock %}
-{% block og %}<meta property="og:title" content="{{ novela }}"><meta property="og:type" content="book"><meta property="og:description" content="{{ novela.sinopsis|truncatechars:155 }}">{% if novela.portada %}<meta property="og:image" content="{{ RAIZ }}{{ novela.portada.url }}">{% endif %}{% if novela.adulta or novela.revision != "publicado" %}<meta name="robots" content="noindex">{% endif %}{% endblock %}
+{% block og %}<meta property="og:title" content="{{ novela }}"><meta property="og:type" content="book"><meta property="og:description" content="{{ novela.sinopsis|truncatechars:155 }}">{% if novela.portada %}<meta property="og:image" content="{{ RAIZ }}{{ novela.portada.url }}">{% endif %}<script type="application/ld+json">{{ datos }}</script>{% if novela.adulta or novela.revision != "publicado" %}<meta name="robots" content="noindex">{% endif %}{% endblock %}
 {% block contenido %}
 {% if novela.revision != "publicado" %}<p class="aviso">Esta ficha está {{ novela.get_revision_display|lower }}: solo la ves tú y el equipo.</p>{% endif %}
 <div class="ficha">

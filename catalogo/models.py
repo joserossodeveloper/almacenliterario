@@ -127,6 +127,14 @@ class Grupo(ConSlug, Moderado):
     nombre = models.CharField(max_length=120, unique=True)
     web = models.URLField(blank=True, validators=[solo_web])
     descripcion = models.TextField("descripción", blank=True, max_length=1500)
+    feed = models.URLField(
+        "feed de su web", blank=True, validators=[solo_web],
+        help_text="RSS o Atom. De aquí llegan solos los capítulos nuevos. Pide permiso al grupo.")
+    feed_directo = models.BooleanField(
+        "publicar sin revisar", default=False,
+        help_text="Actívalo cuando hayas visto que sus capítulos se reconocen bien.")
+    feed_leido = models.DateTimeField(null=True, editable=False)
+    feed_estado = models.CharField(max_length=500, blank=True, editable=False)
 
     class Meta:
         verbose_name = "grupo de traducción"
@@ -404,3 +412,11 @@ class Aviso(models.Model):
 
     def __str__(self):
         return f"{self.get_motivo_display()} · {self.pagina or 'general'}"
+
+
+class BusquedaFallida(models.Model):
+    """Lo que los lectores buscan y no está: la mejor pista de qué añadir."""
+
+    texto = models.CharField(max_length=100, unique=True)
+    veces = models.PositiveIntegerField(default=1)
+    ultima = models.DateTimeField(auto_now=True)

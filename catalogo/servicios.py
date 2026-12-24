@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from cuentas.models import Entrada, Notificacion, Seguimiento
 
-from .models import Lanzamiento, Moderado, Novela, Visita, normalizar
+from .models import BusquedaFallida, Lanzamiento, Moderado, Novela, Visita, normalizar
 
 
 def recalcular_lanzamientos(novela_id):
@@ -41,10 +41,14 @@ def buscar(qs, texto):
     return qs
 
 
+def es_robot(request):
+    agente = request.META.get("HTTP_USER_AGENT", "").lower()
+    return not agente or any(r in agente for r in ("bot", "crawl", "spider", "slurp", "preview"))
+
+
 def contar_visita(request, novela):
     """Una visita por navegador, novela y día. Ignora a los robots que se identifican."""
-    agente = request.META.get("HTTP_USER_AGENT", "").lower()
-    if not agente or any(r in agente for r in ("bot", "crawl", "spider", "slurp", "preview")):
+    if es_robot(request):
         return
     hoy = timezone.localdate()
     vistas = request.session.get("vistas", {})
@@ -160,3 +164,17 @@ def avisar_envio(obj, que, url):
     Notificacion.objects.get_or_create(
         usuario=quien, clave=f"envio:{obj._meta.model_name}:{obj.pk}:{obj.revision}",
         defaults={"texto": f"Tu envío «{que}» {fin}."[:500], "url": url})
+
+
+def anotar_busqueda(request, texto):
+    """Recuerda una búsqueda sin resultados (una vez por visitante)."""
+    texto = normalizar(texto)[:100]
+    if len(texto) < 3 or es_robot(request) or "@" in texto:
+        return
+    hechas = request.session.get("buscadas", [])
+    if texto in hechas or len(hechas) >= 20:
+        return
+    request.session["buscadas"] = [*hechas, texto]
+    fila, nueva = BusquedaFallida.objects.get_or_create(texto=texto)
+    if not nueva:
+        BusquedaFallida.objects.filter(pk=fila.pk).update(veces=F("veces") + 1, ultima=timezone.now())

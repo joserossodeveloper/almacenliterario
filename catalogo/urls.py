@@ -1,5 +1,6 @@
 from django.urls import path
 
+from . import panel
 from . import views as v
 
 urlpatterns = [
@@ -23,6 +24,9 @@ urlpatterns = [
     path("novela/<slug:slug>/ocultar/", v.ocultar_novela, name="ocultar_novela"),
     path("grupo/<slug:slug>/seguir/", v.seguir, {"que": "grupo"}, name="seguir_grupo"),
     path("autor/<slug:slug>/seguir/", v.seguir, {"que": "persona"}, name="seguir_autor"),
+    path("panel/", panel.panel, name="panel"),
+    path("panel/revisar/<slug:tipo>/", panel.revisar, name="revisar"),
+    path("panel/feed/<int:pk>/", panel.leer_feed, name="leer_feed"),
     path("ir/<int:pk>/", v.ir, name="ir"),
     path("resena/<int:pk>/util/", v.resena_util, name="resena_util"),
     path("grupos/", v.grupos, name="grupos"),

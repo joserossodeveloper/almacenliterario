@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -12,6 +13,7 @@ from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
 from cuentas.models import Entrada, Historial, Seguimiento
@@ -93,6 +95,11 @@ def inicio(request):
     })
 
 
+def _mas_filtros(d):
+    """¿Hay más filtros además del texto? Entonces no encontrar nada no dice que falte la novela."""
+    return any(v for k, v in d.items() if k not in ("q", "orden", "modo"))
+
+
 def explorar(request):
     form = ExplorarForm(request.GET)
     form.is_valid()
@@ -123,10 +130,13 @@ def explorar(request):
         qs = qs.exclude(entradas__usuario=request.user)
     orden = d.get("orden") or "lectores"
     qs = qs.order_by(*ExplorarForm.ORDENES[orden][1]).prefetch_related("generos")
+    pagina = paginar(request, qs, 24)
+    if d.get("q") and not pagina.paginator.count and not _mas_filtros(d):
+        servicios.anotar_busqueda(request, d["q"])
     mas = {g.slug for g in d.get("g") or []}
     menos = {g.slug for g in d.get("gx") or []}
     return render(request, "catalogo/explorar.html", {
-        "form": form, "pagina": paginar(request, qs, 24),
+        "form": form, "pagina": pagina,
         "generos": [
             (g, "si" if g.slug in mas else "no" if g.slug in menos else "")
             for g in Genero.objects.all()
@@ -242,6 +252,24 @@ def persona(request, slug):
 
 # ---------- ficha ----------
 
+def _datos_buscadores(n):
+    """Datos estructurados (schema.org) para que Google muestre autor y nota."""
+    raiz = f"{settings.ESQUEMA}://{settings.DOMINIO}"
+    d = {"@context": "https://schema.org", "@type": "Book", "name": n.titulo,
+         "url": raiz + n.get_absolute_url(), "description": n.sinopsis[:300],
+         "genre": [g.nombre for g in n.generos.all()],
+         "author": [{"@type": "Person", "name": a.nombre} for a in n.autores.all()]}
+    if n.lista_otros_titulos:
+        d["alternateName"] = n.lista_otros_titulos
+    if n.portada:
+        d["image"] = raiz + n.portada.url
+    if n.notas:
+        d["aggregateRating"] = {"@type": "AggregateRating", "ratingValue": round(n.nota_media, 1),
+                                "ratingCount": n.notas, "bestRating": 5, "worstRating": 1}
+    # «<» escapado: una sinopsis no puede cerrar la etiqueta <script>.
+    return mark_safe(json.dumps(d, ensure_ascii=False).replace("<", "\\u003c"))
+
+
 def novela(request, slug):
     n = novela_o_404(request, slug)
     if n.adulta and not getattr(request.user, "ver_adulto", False) and not request.session.get("adulto"):
@@ -272,7 +300,7 @@ def novela(request, slug):
     total = n.entradas.exclude(nota=None).count()
     cuenta = dict(n.entradas.exclude(nota=None).order_by().values_list("nota").annotate(Count("id")))
     return render(request, "catalogo/novela.html", {
-        "novela": n,
+        "novela": n, "datos": _datos_buscadores(n),
         "pagina": paginar(request, lanzamientos.order_by("-capitulo", "-fecha"), 30),
         "primero": lanzamientos.order_by("capitulo", "fecha").first(),
         "grupos": grupos, "grupo_elegido": grupo_elegido,
@@ -565,7 +593,7 @@ def manifiesto(request):
 
 
 def robots(request):
-    lineas = ["User-agent: *", "Disallow: /ir/", "Disallow: /trastienda/", "Disallow: /cuenta/",
+    lineas = ["User-agent: *", "Disallow: /ir/", "Disallow: /trastienda/", "Disallow: /panel/", "Disallow: /cuenta/",
               "Disallow: /al-azar/", "Disallow: /explorar/?", "",
               f"Sitemap: {settings.ESQUEMA}://{settings.DOMINIO}/sitemap.xml"]
     return HttpResponse("\n".join(lineas) + "\n", content_type="text/plain")

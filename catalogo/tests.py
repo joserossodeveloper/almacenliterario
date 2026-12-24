@@ -1,4 +1,6 @@
+import json
 from datetime import timedelta
+from unittest import mock
 
 from django.core import mail
 from django.core.cache import cache
@@ -8,9 +10,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from anuncios.models import Anuncio
+from catalogo import feeds
 from cuentas.models import Entrada, Historial, Notificacion, Usuario
 
-from .models import Aviso, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Novela, Persona, Resena
+from .models import Aviso, BusquedaFallida, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Novela, Persona, Resena
 
 
 class Base(TestCase):
@@ -66,7 +69,7 @@ class Paginas(TestCase):
         self.client.post(reverse("estante_guardar", args=[slug]), {"capitulo": "3", "nota": "4"})
         extra = [reverse(r) for r in ("mi_estante", "ajustes", "password_change", "lista_nueva",
                                       "proponer_novela", "proponer_grupo", "historial",
-                                      "exportar", "notificaciones", "siguiendo", "filtros")]
+                                      "exportar", "notificaciones", "siguiendo", "filtros", "panel")]
         extra += [reverse(r, args=[slug]) for r in ("resena_editar", "proponer_capitulo")]
         extra += [reverse("mi_estante") + "?estado=todo&orden=nota", "/?mias=1"]
         extra += [reverse(f"admin:{a}_changelist") for a in (
@@ -450,3 +453,103 @@ class Personalizar(Base):
         self.estante(capitulo="2")
         self.estante(capitulo="3")
         self.assertEqual([(h.desde, h.hasta) for h in Historial.objects.all()], [(2, 3), (0, 2)])
+
+
+RSS = """<?xml version="1.0"?><rss version="2.0"><channel><title>Blog</title>
+<item><title>Corazón de Sal – Vol. 2 Capítulo 15: El faro</title><link>https://g.example.com/15</link>
+<pubDate>{hoy}</pubDate></item>
+<item><title>Heart of Salt Chapter 14.5</title><link>https://g.example.com/14-5</link>
+<pubDate>Mon, 06 Jan 2020 10:00:00 +0000</pubDate></item>
+<item><title>Estamos de vacaciones</title><link>https://g.example.com/v</link></item>
+<item><title>Corazón de sal 16</title><link>javascript:alert(1)</link></item></channel></rss>"""
+ATOM = """<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Corazon de sal c20</title>
+<link rel="edit" href="/x"/><link href="/20"/><updated>2024-01-02T03:04:05Z</updated></entry></feed>"""
+
+
+class Feeds(Base):
+    def setUp(self):
+        super().setUp()
+        self.n.otros_titulos = "Heart of Salt"
+        self.n.save()
+        self.grupo.feed = "https://g.example.com/feed/"
+        self.grupo.save()
+
+    def traer(self, xml):
+        return feeds.traer(self.grupo, feeds.indice_titulos(), xml.encode())
+
+    def test_rss(self):
+        rss = RSS.replace("{hoy}", timezone.now().strftime("%a, %d %b %Y %H:%M:%S +0000"))
+        self.assertEqual(self.traer(rss), (2, ["Estamos de vacaciones"]))
+        a, b = Lanzamiento.objects.get(capitulo=15), Lanzamiento.objects.get(capitulo="14.5")
+        self.assertEqual((a.volumen, a.revision, a.en_novedades, b.en_novedades), (2, "pendiente", True, False))
+        a.revision = "rechazado"
+        a.save()
+        self.assertEqual(self.traer(rss)[0], 0)
+
+    def test_atom_directo(self):
+        self.grupo.feed_directo = True
+        self.assertEqual(self.traer(ATOM), (1, []))
+        l = Lanzamiento.objects.get(capitulo=20)
+        self.assertEqual((l.url, l.revision), ("https://g.example.com/20", "publicado"))
+
+    def test_reconocer(self):
+        Novela.objects.create(titulo="Corazón", sinopsis="x")
+        Novela.objects.create(titulo="Nivel 99", sinopsis="x")
+        i = feeds.indice_titulos()
+        for titulo, espera in (
+            ("Corazón de sal Cap. 7", (self.n.pk, None, 7)), ("[Corazón de sal] v3c12", (self.n.pk, 3, 12)),
+            ("Nivel 99 – Capítulo 4", (Novela.objects.get(titulo="Nivel 99").pk, None, 4)),
+            ("Corazón de sal: reseña de 2 tomos y 3 extras", None), ("Corazón de sal", None),
+            ("Descorazonado cap 3", None)):
+            self.assertEqual(feeds.reconocer(titulo, i), espera, titulo)
+
+    def test_no_entra_en_la_red_interna(self):
+        for url in ("http://127.0.0.1/", "http://169.254.169.254/latest", "http://[::1]/", "file:///etc/passwd"):
+            with self.assertRaises(ValueError):
+                feeds.descargar(url)
+
+    def test_feed_roto_no_para_a_los_demas(self):
+        otro = Grupo.objects.create(nombre="Zeta", feed="https://z.example.com/")
+        with mock.patch.object(feeds, "descargar", side_effect=[b"<roto", ATOM.encode()]):
+            feeds.traer_todos()
+        self.grupo.refresh_from_db()
+        self.assertIn("No se pudo leer", self.grupo.feed_estado)
+        self.assertEqual(otro.lanzamientos.count(), 1)
+
+
+class Panel(Base):
+    def test_solo_equipo(self):
+        self.assertEqual(self.client.get("/panel/").status_code, 302)
+        for u, codigo in ((self.ana, 403), (self.jefa, 200)):
+            self.client.force_login(u)
+            self.assertEqual(self.client.get("/panel/").status_code, codigo)
+        self.client.force_login(self.ana)
+        self.assertEqual(self.client.post("/panel/revisar/novela/", {"id": 1}).status_code, 403)
+
+    def test_revisar(self):
+        ls = [Lanzamiento.objects.create(novela=self.n, capitulo=c, url="https://example.com/",
+                                         revision="pendiente", enviado_por=self.ana) for c in (8, 9)]
+        a = Aviso.objects.create(motivo="otro", mensaje="hola <b>")
+        self.client.force_login(self.jefa)
+        self.assertContains(self.client.get("/panel/"), "hola &lt;b&gt;")
+        self.client.post("/panel/revisar/capitulo/", {"id": [x.pk for x in ls], "accion": "publicado"})
+        self.client.post("/panel/revisar/aviso/", {"id": a.pk})
+        self.n.refresh_from_db(), a.refresh_from_db()
+        self.assertEqual((self.n.ultimo_capitulo, a.resuelto, self.ana.notificaciones.count()), (9, True, 2))
+
+    def test_busquedas_sin_resultado(self):
+        nav = {"headers": {"user-agent": "Firefox"}}
+        for q in ("Dragón azul", "dragon  AZUL", "corazon"):
+            self.client.get("/explorar/", {"q": q}, **nav)
+        self.client.get("/explorar/", {"q": "corazon de sal", "g": "horror"}, **nav)
+        self.client_class().get("/explorar/", {"q": "dragón azul"}, **nav)
+        b = BusquedaFallida.objects.get()
+        self.assertEqual((b.texto, b.veces), ("dragon azul", 2))
+
+    def test_datos_para_buscadores(self):
+        self.n.sinopsis = "</script><script>alert(1)</script>"
+        self.n.save()
+        html = self.client.get(self.n.get_absolute_url()).content.decode()
+        self.assertNotIn("<script>alert(1)", html)
+        d = json.loads(html.split('ld+json">')[1].split("</script>")[0])
+        self.assertEqual((d["name"], d["description"]), ("Corazón de sal", self.n.sinopsis))

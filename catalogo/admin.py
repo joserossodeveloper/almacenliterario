@@ -66,7 +66,8 @@ class LanzamientoAdmin(ModeradoAdmin):
 
 @admin.register(Grupo)
 class GrupoAdmin(ModeradoAdmin):
-    list_display = ["nombre", "web", "revision", "creado"]
+    list_display = ["nombre", "web", "revision", "feed", "feed_directo", "creado"]
+    readonly_fields = ["feed_leido", "feed_estado"]
     list_filter = ["revision"]
     search_fields = ["nombre"]
 

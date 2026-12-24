@@ -42,8 +42,13 @@ Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
 
 ## Día a día
 
-- **Revisar envíos:** el número junto a «Trastienda» cuenta lo pendiente. En cada listado,
-  filtra por «Pendiente», selecciona y usa «Publicar» o «Rechazar».
+- **Panel** (`/panel/`): publica o rechaza lo pendiente con un toque, atiende avisos, mira cómo va
+  el sitio y qué novelas busca la gente que aún no tienes.
+- **Capítulos automáticos:** en Trastienda → Grupos, pon el feed de la web del grupo (en WordPress,
+  su dirección más `/feed/`), con su permiso. Los capítulos llegan como pendientes; cuando veas que
+  se reconocen bien, marca «publicar sin revisar». Si un título no se reconoce, añade a la novela
+  ese nombre en «otros títulos». Con Docker se lee cada media hora; en tu PC, desde el panel o con
+  `python manage.py traer_capitulos`.
 - **Cargar una novela con muchos capítulos:** en «Añadir capítulo», rellena «Hasta el capítulo» y
   pon `{n}` en el enlace donde va el número. Se crean todos y en Novedades solo sale el último.
   La opción aparece para el equipo y los colaboradores de confianza.
