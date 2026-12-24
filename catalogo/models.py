@@ -1,6 +1,7 @@
 import io
 import re
 import unicodedata
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -11,6 +12,7 @@ from django.core.validators import (
 from django.db import models
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from django.utils.text import slugify
 from PIL import Image, ImageOps
 
@@ -21,6 +23,17 @@ def normalizar(texto):
     """minúsculas y sin acentos, para que «corazon» encuentre «Corazón»."""
     plano = unicodedata.normalize("NFKD", texto or "")
     return re.sub(r"\s+", " ", "".join(c for c in plano if not unicodedata.combining(c)).lower()).strip()
+
+
+def anfitrion(url):
+    """Dominio de una dirección, sin «www.». Vacío si la dirección intenta despistar."""
+    try:
+        partes = urlsplit(url or "")
+        if "\\" in url or "@" in partes.netloc:  # «https://otra.com\\@web.com» se abre en otra.com
+            return ""
+        return (partes.hostname or "").lower().removeprefix("www.")
+    except ValueError:
+        return ""
 
 
 def slug_libre(modelo, texto, pk=None):
@@ -80,8 +93,21 @@ class Moderado(models.Model):
     )
     creado = models.DateTimeField(auto_now_add=True)
 
+    # Cómo estaba en la base de datos: para avisar solo cuando algo deja de estar pendiente.
+    revision_anterior = None
+
     class Meta:
         abstract = True
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        obj = super().from_db(db, field_names, values)
+        obj.revision_anterior = obj.__dict__.get("revision")
+        return obj
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        self.revision_anterior = self.revision
 
 
 class Genero(ConSlug):
@@ -139,6 +165,15 @@ class Grupo(ConSlug, Moderado):
         help_text="Actívalo cuando hayas visto que sus capítulos se reconocen bien.")
     feed_leido = models.DateTimeField(null=True, editable=False)
     feed_estado = models.CharField(max_length=500, blank=True, editable=False)
+    discord = models.URLField(blank=True, validators=[solo_web])
+    apoyo = models.URLField(
+        "página para apoyar al grupo", blank=True, validators=[solo_web], help_text="Ko-fi, Patreon, PayPal…")
+    solo_miembros = models.BooleanField(
+        "solo el grupo añade sus capítulos", default=False,
+        help_text="Los demás lectores no podrán enviar capítulos en su nombre.")
+    # Un cambio de web lo aprueba el equipo: de ella depende qué enlaces se publican sin revisar.
+    web_nueva = models.URLField("web nueva, por aprobar", blank=True, validators=[solo_web])
+    web_mudar = models.BooleanField("pasar los capítulos al dominio nuevo", default=False)
 
     class Meta:
         verbose_name = "grupo de traducción"
@@ -150,6 +185,77 @@ class Grupo(ConSlug, Moderado):
 
     def get_absolute_url(self):
         return reverse("grupo", args=[self.slug])
+
+    def es_suyo(self, url):
+        """¿El enlace va a la web del propio grupo?"""
+        destino = anfitrion(url)
+        return bool(destino) and any(
+            destino == a or destino.endswith("." + a) for a in map(anfitrion, (self.web, self.feed)) if a)
+
+    def publica_solo(self, *capitulos):
+        """De esos (novela, capítulo, enlace), cuáles puede publicar el grupo sin que los mire el equipo.
+
+        Tienen que ir a su web y no ser algo que el equipo retiró: ni ese enlace ni, con otro
+        enlace, ese capítulo. Si se retiró por enlace caído, poner uno nuevo es justo lo que toca."""
+        enlaces, numeros = set(), set()
+        for novela, capitulo, url, fallos in self.lanzamientos.filter(
+                revision="rechazado", retirado_grupo=False).values_list("novela", "capitulo", "url", "fallos"):
+            enlaces.add(url)
+            if fallos < 2 and self.es_suyo(url):
+                numeros.add((novela, capitulo))
+        return [(n, c, url) for n, c, url in capitulos
+                if self.es_suyo(url) and url not in enlaces and (n, c) not in numeros]
+
+
+class Miembro(models.Model):
+    """Alguien del grupo de traducción que lleva su página."""
+
+    grupo = models.ForeignKey(Grupo, models.CASCADE, related_name="miembros")
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, models.CASCADE, related_name="membresias")
+    responsable = models.BooleanField(
+        default=False, help_text="Además de los capítulos, lleva los ajustes y los miembros.")
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "miembro del grupo"
+        verbose_name_plural = "miembros del grupo"
+        ordering = ["-responsable", "creado"]
+        constraints = [models.UniqueConstraint(fields=["grupo", "usuario"], name="miembro_una_vez")]
+
+    def __str__(self):
+        return f"{self.usuario} en {self.grupo}"
+
+
+class SolicitudGrupo(models.Model):
+    """«Este es mi grupo». Siempre lo decide una persona del equipo."""
+
+    class Estado(models.TextChoices):
+        PENDIENTE = "pendiente", "Pendiente"
+        ACEPTADA = "aceptada", "Aceptada"
+        RECHAZADA = "rechazada", "Rechazada"
+
+    grupo = models.ForeignKey(Grupo, models.CASCADE, related_name="solicitudes")
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, models.CASCADE, related_name="+")
+    prueba = models.TextField("cómo comprobarlo", max_length=1000, blank=True)
+    codigo_visto = models.DateTimeField("código visto en su web", null=True, blank=True)
+    estado = models.CharField(max_length=10, choices=Estado, default=Estado.PENDIENTE, db_index=True)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "solicitud de grupo"
+        verbose_name_plural = "solicitudes de grupo"
+        ordering = ["-creado"]
+        constraints = [models.UniqueConstraint(
+            fields=["grupo", "usuario"], condition=models.Q(estado="pendiente"),
+            name="una_solicitud_pendiente")]
+
+    def __str__(self):
+        return f"{self.usuario} pide llevar {self.grupo}"
+
+    @property
+    def codigo(self):
+        """Distinto para cada persona y grupo; no hace falta guardarlo."""
+        return "almacen-" + salted_hmac("solicitud-grupo", f"{self.grupo_id}:{self.usuario_id}").hexdigest()[:12]
 
 
 class NovelaQuerySet(models.QuerySet):
@@ -262,6 +368,34 @@ class Relacion(models.Model):
         return f"{self.get_tipo_display()}: {self.destino}"
 
 
+class Traduccion(models.Model):
+    """Cómo lleva un grupo una novela. Sin fila, se entiende que está en marcha."""
+
+    class Estado(models.TextChoices):
+        ACTIVA = "activa", "En marcha"
+        PAUSA = "pausa", "En pausa"
+        COMPLETA = "completa", "Completa"
+        DEJADA = "dejada", "Abandonada"
+        LICENCIADA = "licenciada", "Retirada por licencia"
+
+    grupo = models.ForeignKey(Grupo, models.CASCADE, related_name="traducciones")
+    novela = models.ForeignKey(Novela, models.CASCADE, related_name="traducciones")
+    estado = models.CharField(max_length=10, choices=Estado, default=Estado.ACTIVA)
+    alias = models.CharField(
+        "cómo la llamas en tu web", max_length=200, blank=True,
+        help_text="Si en los títulos de tus entradas usas otro nombre o unas siglas, ponlos aquí "
+        "separados por comas. Sirve para reconocer los capítulos automáticos.")
+    actualizado = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "traducción"
+        verbose_name_plural = "traducciones"
+        constraints = [models.UniqueConstraint(fields=["grupo", "novela"], name="una_por_grupo_y_novela")]
+
+    def __str__(self):
+        return f"{self.novela} por {self.grupo}: {self.get_estado_display()}"
+
+
 class LanzamientoQuerySet(models.QuerySet):
     def visibles(self, usuario=None):
         qs = self.filter(
@@ -295,6 +429,8 @@ class Lanzamiento(Moderado):
     comprobado = models.DateTimeField(editable=False, null=True, db_index=True)
     fallos = models.PositiveSmallIntegerField(editable=False, default=0, db_index=True)
     clics = models.PositiveIntegerField(editable=False, default=0)
+    # Lo retiró el propio grupo y puede recuperarlo. Lo que retira el equipo, no.
+    retirado_grupo = models.BooleanField(editable=False, default=False)
 
     objects = LanzamientoQuerySet.as_manager()
 
@@ -390,6 +526,20 @@ class Visita(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["novela", "dia"], name="una_fila_por_dia")
+        ]
+
+
+class ClicDia(models.Model):
+    """Lectores que se mandaron a la web de un grupo, por novela y día."""
+
+    grupo = models.ForeignKey(Grupo, models.CASCADE, related_name="clics_dia")
+    novela = models.ForeignKey(Novela, models.CASCADE, related_name="+")
+    dia = models.DateField(db_index=True)
+    total = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["grupo", "novela", "dia"], name="clics_una_fila_por_dia")
         ]
 
 

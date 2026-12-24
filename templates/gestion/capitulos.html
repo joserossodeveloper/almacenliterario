@@ -1,0 +1,10 @@
+{% extends "gestion/base.html" %}{% load almacen humanize %}
+{% block pestana %}capítulos{% endblock %}
+{% block dentro %}
+<form class="busca-estante arriba"><select name="novela" aria-label="Novela" data-enviar><option value="">Todas las novelas</option>{% for s, t in novelas %}<option value="{{ s }}"{% if s == novela %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+<select name="ver" aria-label="Cuáles" data-enviar><option value="publicados">Publicados</option><option value="retirados"{% if ver == "retirados" %} selected{% endif %}>Retirados por el grupo</option></select><noscript><button class="boton claro">Ver</button></noscript></form>
+{% if pagina.object_list %}<form method="post" action="{% url 'gestionar_revisar' grupo.slug %}">{% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}">
+<ul class="revision">{% for l in pagina %}<li><input type="checkbox" name="id" value="{{ l.pk }}" aria-label="{{ l }}"><div><b>{{ l.novela }}</b> {{ l.codigo }} <span class="suave">{{ l.fecha|date:"j M Y"|lower }} · {{ l.clics|intcomma }} visita{{ l.clics|pluralize }}</span><br><a href="{{ l.url }}" target="_blank" rel="noopener nofollow">{{ l.url|truncatechars:70 }}</a>{% if ver == "publicados" %} · <a href="{% url 'gestionar_capitulo' grupo.slug l.pk %}" aria-label="Corregir {{ l }}">Corregir</a>{% endif %}</div></li>{% endfor %}</ul>
+<div class="acciones">{% if ver == "publicados" %}<button class="boton claro" name="accion" value="retirar">Retirar marcados</button>{% else %}<button class="boton" name="accion" value="recuperar">Volver a publicar marcados</button>{% endif %}</div></form>
+{% include "inc/paginas.html" %}{% else %}<p class="vacio">{% if ver == "retirados" %}El grupo no ha retirado ningún capítulo.{% else %}No hay capítulos publicados{% if novela %} de esta novela{% endif %}.{% endif %}</p>{% endif %}
+{% endblock %}

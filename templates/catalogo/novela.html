@@ -23,7 +23,8 @@
     <dt>Tipo</dt><dd>{{ novela.get_tipo_display }}</dd>
     <dt>Origen</dt><dd>{{ novela.get_origen_display }}{% if novela.anio %}, {{ novela.anio }}{% endif %}</dd>
     <dt>Estado</dt><dd>{{ novela.get_estado_display }}{% if novela.capitulos_origen %}, {{ novela.capitulos_origen }} capítulos{% endif %}</dd>
-    <dt>Traducción</dt><dd>{% if novela.traduccion_completa %}Completa{% else %}En marcha{% endif %}</dd>
+    <dt>Traducción</dt><dd>{{ ritmo }}</dd>
+    {% if grupos %}<dt>Grupo{{ grupos|pluralize }}</dt><dd>{% for g in grupos %}<a href="{{ g.get_absolute_url }}">{{ g }}</a>{% if g.como_va != "activa" and grupos|length > 1 or g.como_va == "licenciada" %} ({{ g.como_va.label|lower }}){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
     {% with p=novela.autores.all %}{% if p %}<dt>Autor</dt><dd>{% for a in p %}<a href="{{ a.get_absolute_url }}">{{ a }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}{% endwith %}
     {% with p=novela.artistas.all %}{% if p %}<dt>Ilustración</dt><dd>{% for a in p %}<a href="{{ a.get_absolute_url }}">{{ a }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}{% endwith %}
   </dl>
@@ -40,7 +41,7 @@
   {% if relaciones %}<p class="relaciones">{% for r in relaciones %}<span>{{ r.get_tipo_display }}: <a href="{{ r.destino.get_absolute_url }}">{{ r.destino }}</a></span>{% endfor %}</p>{% endif %}
   {% anuncio "ficha" %}
 
-  <section id="capitulos"><div class="titular"><h2>Capítulos</h2>{% if novela.revision == "publicado" %}<a href="{% url 'proponer_capitulo' novela.slug %}">Añadir capítulo</a>{% endif %}</div>
+  <section id="capitulos"><div class="titular"><h2>Capítulos</h2>{% if novela.revision == "publicado" or mis_grupos %}<a href="{% url 'proponer_capitulo' novela.slug %}">Añadir capítulo</a>{% endif %}</div>
   {% if grupos|length > 1 %}<nav class="pestanas" aria-label="Grupo"><a href="?#capitulos"{% if not grupo_elegido %} aria-current="true"{% endif %}>Todos</a>{% for g in grupos %}<a href="?grupo={{ g.slug }}#capitulos"{% if grupo_elegido == g.slug %} aria-current="true"{% endif %}>{{ g }}</a>{% endfor %}</nav>{% endif %}
   {% if pagina.object_list %}<ul class="recibos caps">{% for l in pagina %}<li{% if entrada and l.capitulo <= entrada.capitulo %} class="leido"{% endif %}>
     <a class="talon" href="{% url 'ir' l.pk %}" target="_blank" rel="nofollow noopener">{{ l.codigo }}</a>

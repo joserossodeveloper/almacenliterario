@@ -21,6 +21,7 @@ class ModoPrivado:
             return self.siguiente(request)
         r = self._responder(request)
         r["X-Robots-Tag"] = "noindex, nofollow"
+        r["Referrer-Policy"] = "same-origin"  # que las webs enlazadas no descubran el sitio
         return r
 
     def _responder(self, request):

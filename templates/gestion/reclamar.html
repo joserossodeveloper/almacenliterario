@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block titulo %}Llevar la página de {{ grupo }} · {{ NOMBRE_SITIO }}{% endblock %}{% block cabecera_anuncio %}{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>Llevar la página de {{ grupo }}</h1>
+{% if llevado %}<p>Alguien del grupo ya lleva esta página. Pídele que te añada desde «Miembros»: tu nombre de usuario es <b>{{ user.username }}</b>.</p><p>Si crees que quien la lleva no es del grupo, <a href="{% url 'aviso' %}?motivo=otro&amp;pagina={{ grupo.get_absolute_url|urlencode:'' }}">avísanos</a>.</p>
+{% else %}{% if actual %}<p class="aviso">Tu petición está en revisión.{% if actual.codigo_visto %} Ya vimos el código en la web.{% endif %} Te avisaremos aquí.</p>
+{% else %}<p class="entradilla">Podrás publicar tus capítulos al momento, corregirlos, y ver cuántas visitas te mandamos. Antes comprobamos que eres del grupo.</p>{% endif %}
+<form method="post" class="formulario">{% csrf_token %}
+{% if grupo.web and not actual.codigo_visto %}<h2>Lo más rápido: un código en tu web</h2><p>Pon este código en cualquier parte de <a href="{{ grupo.web }}" target="_blank" rel="noopener">{{ grupo.web }}</a>, por ejemplo al pie. Lo puedes quitar en cuanto lo veamos.</p><div class="copiar"><input readonly aria-label="Código" value="{{ codigo }}"><button type="button" class="boton claro" data-copiar hidden>Copiar</button></div><h2>O dinos cómo comprobarlo</h2>{% endif %}
+{% include "inc/campos.html" %}<div class="acciones"><button class="boton">{% if actual %}{% if grupo.web and not actual.codigo_visto %}Guardar y volver a mirar{% else %}Guardar{% endif %}{% else %}Enviar petición{% endif %}</button><a href="{{ grupo.get_absolute_url }}">Volver</a></div></form>{% endif %}</div>{% endblock %}

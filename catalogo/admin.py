@@ -2,7 +2,8 @@ from django.contrib import admin
 from django.utils.html import format_html
 
 from .models import (
-    Aviso, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Novela, Persona, Relacion, Resena,
+    Aviso, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Miembro, Novela, Persona, Relacion, Resena,
+    SolicitudGrupo, Traduccion,
 )
 
 
@@ -64,10 +65,37 @@ class LanzamientoAdmin(ModeradoAdmin):
                            obj.url, obj.url[:50])
 
 
+class MiembroEnLinea(admin.TabularInline):
+    model = Miembro
+    extra = 0
+    raw_id_fields = ["usuario"]
+
+
+@admin.register(Traduccion)
+class TraduccionAdmin(admin.ModelAdmin):
+    list_display = ["novela", "grupo", "estado", "actualizado"]
+    list_filter = ["estado"]
+    search_fields = ["novela__titulo", "grupo__nombre"]
+    autocomplete_fields = ["novela", "grupo"]
+
+
+@admin.register(SolicitudGrupo)
+class SolicitudGrupoAdmin(admin.ModelAdmin):
+    """Solo para consultar: aceptar o rechazar se hace en el panel, que avisa y da la cuenta."""
+
+    list_display = ["grupo", "usuario", "estado", "codigo_visto", "creado"]
+    list_filter = ["estado"]
+    readonly_fields = ["grupo", "usuario", "prueba", "codigo_visto", "estado", "creado"]
+
+    def has_add_permission(self, request):
+        return False
+
+
 @admin.register(Grupo)
 class GrupoAdmin(ModeradoAdmin):
     list_display = ["nombre", "web", "revision", "feed", "feed_directo", "creado"]
     readonly_fields = ["feed_leido", "feed_estado"]
+    inlines = [MiembroEnLinea]
     list_filter = ["revision"]
     search_fields = ["nombre"]
 

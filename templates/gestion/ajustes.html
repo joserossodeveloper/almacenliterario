@@ -1,0 +1,15 @@
+{% extends "gestion/base.html" %}{% load humanize %}
+{% block pestana %}ajustes{% endblock %}
+{% block dentro %}<div class="estrecho izquierda">
+<h2>Página del grupo</h2><form method="post" class="formulario">{% csrf_token %}<input type="hidden" name="que" value="ajustes">{% include "inc/campos.html" %}<div class="acciones"><button class="boton">Guardar ajustes</button></div></form>
+<h2>Capítulos automáticos</h2>
+{% if grupo.feed %}<p>{% if grupo.feed_leido %}Leído {{ grupo.feed_leido|naturaltime }}.{% else %}Todavía no se ha leído.{% endif %} Se revisa cada media hora.</p>{% if grupo.feed_estado %}<p class="aviso rompe">{{ grupo.feed_estado }}</p><p class="suave">Si un título no se reconoce, comprueba que la novela esté en {{ NOMBRE_SITIO }}. Si en tu web usas otro nombre o unas siglas, apúntalo en «Novelas», pulsando su estado.</p>{% endif %}
+<form method="post" action="{% url 'gestionar_leer_feed' grupo.slug %}">{% csrf_token %}<button class="boton claro">Leer ahora</button></form>
+{% else %}<p>Buscamos en tu web la lista de entradas nuevas que usan los lectores de noticias. Casi todas las webs hechas con WordPress o Blogger la tienen.</p><form method="post" action="{% url 'gestionar_buscar_feed' grupo.slug %}">{% csrf_token %}<button class="boton claro">Encontrar mi feed</button></form>{% endif %}
+<h2 id="web">Web del grupo</h2><p>{% if grupo.web %}Ahora: <a href="{{ grupo.web }}" target="_blank" rel="noopener">{{ grupo.web }}</a>. {% endif %}De ella depende qué enlaces se publican al momento, por eso el equipo revisa cada cambio.</p>
+{% if grupo.web_nueva %}<p class="aviso rompe">Esperando revisión: {{ grupo.web_nueva }}</p>{% endif %}
+<details{% if web.errors or not grupo.web %} open{% endif %}><summary>{% if grupo.web %}Hemos cambiado de web{% else %}Decir cuál es{% endif %}</summary><form method="post">{% csrf_token %}<input type="hidden" name="que" value="web">{% include "inc/campos.html" with form=web %}<button class="boton">Pedir el cambio</button></form></details>
+<h2>Enlace para tu web</h2><p>Si lo pones en tu web, tus lectores podrán seguir aquí tus novelas y enterarse de lo que publicas.</p>
+<div class="copiar"><input readonly aria-label="Código del enlace" value='&lt;a href="{{ RAIZ }}{{ grupo.get_absolute_url }}"&gt;Síguenos en {{ NOMBRE_SITIO }}&lt;/a&gt;'><button type="button" class="boton claro" data-copiar hidden>Copiar</button></div>
+<h2>Dejar de aparecer aquí</h2><p>Puedes retirar capítulos sueltos desde «Capítulos». Si prefieres que quitemos el grupo entero, <a href="{% url 'aviso' %}?motivo=derechos&amp;pagina={{ grupo.get_absolute_url|urlencode:'' }}">escríbenos</a>.</p></div>
+{% endblock %}

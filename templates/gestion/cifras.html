@@ -1,0 +1,10 @@
+{% extends "gestion/base.html" %}{% load almacen humanize %}
+{% block pestana %}visitas{% endblock %}
+{% block dentro %}
+<h2>Visitas que te hemos mandado</h2>
+<p class="cifras"><span><b>{{ hoy|intcomma }}</b> hoy</span><span><b>{{ dias7|intcomma }}</b> en 7 días</span><span><b>{{ dias30|intcomma }}</b> en 30 días</span><span><b>{{ siempre|intcomma }}</b> desde siempre</span></p>
+<table class="reparto semanas"><caption class="oculto">Visitas enviadas cada semana</caption>{% for f, c, pct in semanas %}<tr><th scope="row">{{ f|date:"j M"|lower }}</th><td><span style="width:{{ pct }}%"></span></td><td>{{ c|intcomma }}</td></tr>{% endfor %}</table>
+<p class="suave">Por semanas, desde el lunes de cada una. Una visita es alguien que abre un capítulo tuyo; si lo repite el mismo día, no suma. No contamos a los robots que se identifican. En la analítica de tu web estas visitas salen con {{ NOMBRE_SITIO }} como origen.</p>
+{% if pagina.object_list %}<h2>Por novela</h2><div class="desliza" tabindex="0" role="group" aria-label="Visitas por novela"><table class="tabla"><thead><tr><th>Novela</th><th class="n">7 días</th><th class="n">30 días</th><th class="n">Siempre</th><th class="n">En estantes</th></tr></thead><tbody>{% for n in pagina %}<tr><td><a href="{{ n.get_absolute_url }}">{{ n }}</a></td><td class="n">{{ n.clics7|intcomma }}</td><td class="n">{{ n.clics30|intcomma }}</td><td class="n">{{ n.clics|intcomma }}</td><td class="n">{{ n.estantes|intcomma }}</td></tr>{% endfor %}</tbody></table></div>{% include "inc/paginas.html" %}{% endif %}
+{% if mejores %}<h2>Capítulos más abiertos</h2><ol class="simple">{% for l in mejores %}<li>{{ l.novela }} {{ l.codigo }} <span class="suave">{{ l.clics|intcomma }} visita{{ l.clics|pluralize }}</span></li>{% endfor %}</ol>{% endif %}
+{% endblock %}

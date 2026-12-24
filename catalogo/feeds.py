@@ -2,10 +2,12 @@
 import ipaddress
 import re
 import socket
+import time
 import urllib.request
 from datetime import datetime, timedelta, timezone as tz
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
 from defusedxml.ElementTree import fromstring
@@ -13,7 +15,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from .models import Lanzamiento, Novela, normalizar, solo_web
+from .models import Grupo, Lanzamiento, Novela, anfitrion, normalizar, solo_web
 
 MAXIMO = 3 * 1024 * 1024
 CAPITULO = re.compile(r"\b(?:capitulos?|caps?|chapters?|ch|c|episodio|ep)[\s.:#-]*(\d{1,5}(?:[.,]\d)?)\b")
@@ -37,16 +39,54 @@ class _Redireccion(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def descargar(url):
+def descargar(url, espera=20):
     comprobar_destino(url)
     pedido = urllib.request.Request(url, headers={
         "User-Agent": f"{settings.NOMBRE_SITIO}/1.0 (+https://{settings.DOMINIO})",
-        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"})
-    with urllib.request.build_opener(_Redireccion).open(pedido, timeout=20) as r:
-        datos = r.read(MAXIMO + 1)
-    if len(datos) > MAXIMO:
-        raise ValueError("El feed es demasiado grande.")
+        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html, */*"})
+    fin, datos = time.monotonic() + espera, b""
+    with urllib.request.build_opener(_Redireccion).open(pedido, timeout=min(espera, 10)) as r:
+        while trozo := r.read1(65536):
+            datos += trozo
+            if len(datos) > MAXIMO:
+                raise ValueError("La página es demasiado grande.")
+            if time.monotonic() > fin:  # una web que gotea no puede retener al servidor
+                raise ValueError("La web tarda demasiado en responder.")
     return datos
+
+
+class _Enlaces(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.feeds = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if (tag == "link" and "alternate" in (a.get("rel") or "").lower() and a.get("href")
+                and (a.get("type") or "").lower() in ("application/rss+xml", "application/atom+xml")):
+            self.feeds.append(a["href"])
+
+
+def descubrir(web):
+    """Busca el feed de una web: el que anuncia su portada o los sitios de costumbre."""
+    candidatos = []
+    try:
+        portada = _Enlaces()
+        portada.feed(descargar(web, 8).decode("utf-8", errors="replace"))
+        # Los de comentarios no traen capítulos.
+        candidatos = [urljoin(web, f) for f in portada.feeds if "comment" not in f.lower()]
+    except (OSError, ValueError):
+        pass
+    raiz = web if web.endswith("/") else web + "/"
+    for url in [*candidatos[:2], urljoin(raiz, "feed/"), urljoin(raiz, "/feeds/posts/default")][:3]:
+        if anfitrion(url) != anfitrion(web) or len(url) > 200:
+            continue
+        try:
+            if entradas(descargar(url, 6), url):
+                return url
+        except Exception:  # no existe o no es un feed: se prueba el siguiente
+            continue
+    return ""
 
 
 def _fecha(texto):
@@ -99,6 +139,13 @@ def indice_titulos():
     return sorted(pares, key=lambda p: -len(p[0]))
 
 
+def con_alias(grupo, indice):
+    """Añade los nombres que el grupo usa en su web para cada novela."""
+    propios = {(_limpio(a), t.novela_id) for t in grupo.traducciones.exclude(alias="")
+               for a in t.alias.split(",") if len(_limpio(a)) >= 2}
+    return sorted(propios | set(indice), key=lambda p: -len(p[0])) if propios else indice
+
+
 def reconocer(titulo, indice):
     """«Mi novela – Vol. 2 Capítulo 15» → (id de la novela, volumen, capítulo), o None."""
     texto = _limpio(titulo)
@@ -119,14 +166,14 @@ def reconocer(titulo, indice):
 
 def traer(grupo, indice, datos=None):
     """Añade los capítulos nuevos de un grupo. Devuelve (añadidos, títulos sin reconocer)."""
-    ahora, nuevos, dudosos = timezone.now(), 0, []
+    ahora, nuevos, dudosos, indice = timezone.now(), 0, [], con_alias(grupo, indice)
     lista = entradas(datos if datos is not None else descargar(grupo.feed), grupo.feed)
     for titulo, enlace, fecha in reversed(lista[:200]):
         try:
             solo_web(enlace)
         except ValidationError:
             continue
-        # Incluye los rechazados: lo que ya descartaste no vuelve a proponerse.
+        # Incluye los rechazados: un enlace ya descartado no vuelve a proponerse.
         if len(enlace) > 500 or Lanzamiento.objects.filter(url=enlace).exists():
             continue
         visto = reconocer(titulo, indice)
@@ -134,25 +181,33 @@ def traer(grupo, indice, datos=None):
             dudosos.append(titulo)
             continue
         novela, volumen, capitulo = visto
-        if Lanzamiento.objects.filter(novela=novela, grupo=grupo, capitulo=capitulo, detalle="").exists():
+        if Lanzamiento.objects.filter(novela=novela, grupo=grupo, capitulo=capitulo, detalle="").exclude(
+                revision="rechazado").exists():
             continue
         fecha = min(fecha or ahora, ahora)
         Lanzamiento.objects.create(
             novela_id=novela, grupo=grupo, volumen=volumen, capitulo=capitulo, url=enlace, fecha=fecha,
-            revision="publicado" if grupo.feed_directo else "pendiente",
+            revision="publicado" if grupo.feed_directo and grupo.publica_solo((novela, capitulo, enlace)) else "pendiente",
             en_novedades=ahora - fecha < timedelta(days=3))
         nuevos += 1
     return nuevos, dudosos
 
 
+def leer(grupo, indice=None):
+    """Lee el feed de un grupo y apunta cómo fue. Devuelve (nuevos, estado, si se pudo leer)."""
+    try:
+        nuevos, dudosos = traer(grupo, indice_titulos() if indice is None else indice)
+        estado, bien = "", True
+        if dudosos:
+            estado = f"Sin reconocer ({len(dudosos)}): " + " · ".join(dudosos[:5])
+    except Exception as e:  # un feed roto no debe parar a los demás
+        nuevos, estado, bien = 0, f"No se pudo leer: {e}", False
+    Grupo.objects.filter(pk=grupo.pk).update(feed_leido=timezone.now(), feed_estado=estado[:500])
+    return nuevos, estado, bien
+
+
 def traer_todos(aviso=lambda *_: None):
-    from .models import Grupo
     indice = indice_titulos()
     for g in Grupo.objects.filter(revision="publicado").exclude(feed=""):
-        try:
-            nuevos, dudosos = traer(g, indice)
-            estado = f"Sin reconocer ({len(dudosos)}): " + " · ".join(dudosos[:5]) if dudosos else ""
-        except Exception as e:  # un feed roto no debe parar a los demás
-            nuevos, estado = 0, f"No se pudo leer: {e}"
-        Grupo.objects.filter(pk=g.pk).update(feed_leido=timezone.now(), feed_estado=estado[:500])
+        nuevos, estado, _ = leer(g, indice)
         aviso(g, nuevos, estado)

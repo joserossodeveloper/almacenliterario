@@ -1,16 +1,21 @@
 """Contadores, popularidad y recomendaciones."""
 from collections import Counter
 from datetime import timedelta
+from urllib.parse import urlsplit, urlunsplit
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Count, F, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum
+from django.db.models import Avg, Count, Exists, F, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce
+from django.urls import reverse
 from django.utils import timezone
 
 from cuentas.models import Entrada, Notificacion, Seguimiento
 
-from .models import BusquedaFallida, Genero, Lanzamiento, Moderado, Novela, Visita, normalizar
+from .models import (
+    BusquedaFallida, ClicDia, Genero, Lanzamiento, Miembro, Moderado, Novela, SolicitudGrupo, Traduccion,
+    Visita, anfitrion, normalizar,
+)
 
 
 def recalcular_lanzamientos(novela_id):
@@ -49,22 +54,40 @@ def es_robot(request):
 
 def contar_visita(request, novela):
     """Una visita por navegador, novela y día. Ignora a los robots que se identifican."""
+    if _primera_vez_hoy(request, "vistas", novela.pk):
+        _sumar_uno(Visita, novela=novela)
+
+
+def contar_clic(request, lan):
+    """Un lector mandado a la web del grupo: uno por navegador, capítulo y día."""
+    if _primera_vez_hoy(request, "clics", lan.pk):
+        Lanzamiento.objects.filter(pk=lan.pk).update(clics=F("clics") + 1)
+        if lan.grupo_id:
+            _sumar_uno(ClicDia, grupo_id=lan.grupo_id, novela_id=lan.novela_id)
+
+
+def _primera_vez_hoy(request, que, pk):
     if es_robot(request):
-        return
-    hoy = timezone.localdate()
-    vistas = request.session.get("vistas", {})
-    if vistas.get("dia") != hoy.isoformat():
-        vistas = {"dia": hoy.isoformat(), "ids": []}
-    if novela.pk in vistas["ids"]:
-        return
-    vistas["ids"].append(novela.pk)
-    request.session["vistas"] = vistas
-    if not Visita.objects.filter(novela=novela, dia=hoy).update(total=F("total") + 1):
+        return False
+    hoy = timezone.localdate().isoformat()
+    vistas = request.session.get(que, {})
+    if vistas.get("dia") != hoy:
+        vistas = {"dia": hoy, "ids": []}
+    if pk in vistas["ids"] or len(vistas["ids"]) >= 500:
+        return False
+    vistas["ids"].append(pk)
+    request.session[que] = vistas
+    return True
+
+
+def _sumar_uno(modelo, **cual):
+    cual["dia"] = timezone.localdate()
+    if not modelo.objects.filter(**cual).update(total=F("total") + 1):
         try:
             with transaction.atomic():
-                Visita.objects.create(novela=novela, dia=hoy, total=1)
+                modelo.objects.create(**cual, total=1)
         except IntegrityError:
-            Visita.objects.filter(novela=novela, dia=hoy).update(total=F("total") + 1)
+            modelo.objects.filter(**cual).update(total=F("total") + 1)
 
 
 def con_popularidad(qs, dias):
@@ -200,9 +223,9 @@ def avisar_autores(novela):
 
 
 def avisar_envio(obj, que, url):
-    """Cuenta al lector qué pasó con lo que envió."""
+    """Cuenta al lector qué pasó con lo que envió, cuando deja de estar pendiente."""
     quien = obj.enviado_por
-    if not quien or quien.publica_directo or obj.revision == "pendiente":
+    if not quien or obj.revision_anterior != "pendiente" or obj.revision == "pendiente":
         return
     fin = "ya está publicado" if obj.revision == "publicado" else "no se ha aceptado"
     Notificacion.objects.get_or_create(
@@ -222,3 +245,99 @@ def anotar_busqueda(request, texto):
     fila, nueva = BusquedaFallida.objects.get_or_create(texto=texto)
     if not nueva:
         BusquedaFallida.objects.filter(pk=fila.pk).update(veces=F("veces") + 1, ultima=timezone.now())
+
+
+# ---------- grupos con cuenta ----------
+
+def notificar(usuario, clave, texto, url):
+    Notificacion.objects.get_or_create(
+        usuario=usuario, clave=clave, defaults={"texto": texto[:500], "url": url})
+
+
+def capitulos_para_equipo():
+    """Pendientes que tiene que mirar el equipo. Los de un grupo con cuenta los revisa antes el
+    grupo: aquí solo llegan si pasan tres días, o si los envió él mismo hacia otra web."""
+    con_cuenta = Miembro.objects.filter(grupo=OuterRef("grupo"), responsable=True)
+    propio = Miembro.objects.filter(grupo=OuterRef("grupo"), usuario=OuterRef("enviado_por"))
+    return Lanzamiento.objects.filter(revision="pendiente").filter(
+        Q(creado__lt=timezone.now() - timedelta(days=3)) | ~Exists(con_cuenta) | Exists(propio))
+
+
+def enlaces_caidos():
+    """Los que tiene que mirar el equipo. Un grupo con cuenta ve antes los suyos: si un mes después
+    siguen caídos (tercer fallo), llegan también aquí."""
+    con_cuenta = Miembro.objects.filter(grupo=OuterRef("grupo"), responsable=True)
+    return Lanzamiento.objects.filter(revision="publicado", fallos__gte=2).filter(
+        Q(fallos__gte=3) | ~Exists(con_cuenta))
+
+
+def resolver_solicitud(solicitud, aceptar):
+    """Da (o niega) a alguien la cuenta de su grupo."""
+    grupo, Estado = solicitud.grupo, SolicitudGrupo.Estado
+    solicitud.estado = Estado.ACEPTADA if aceptar else Estado.RECHAZADA
+    solicitud.save(update_fields=["estado"])
+    if not aceptar:
+        return notificar(
+            solicitud.usuario, f"solicitud:{solicitud.pk}",
+            f"No hemos podido comprobar que lleves {grupo}. Puedes volver a pedirlo con más datos.",
+            grupo.get_absolute_url() if grupo.revision == "publicado" else reverse("grupos"))
+    if grupo.revision == "pendiente":
+        grupo.revision = "publicado"
+        grupo.save()
+    Miembro.objects.update_or_create(
+        grupo=grupo, usuario=solicitud.usuario, defaults={"responsable": True})
+    notificar(solicitud.usuario, f"solicitud:{solicitud.pk}",
+              f"Ya puedes llevar la página de {grupo}.", reverse("gestionar", args=[grupo.slug]))
+
+
+def cambiar_dominio(url, vieja, nueva):
+    """La misma página en el dominio nuevo, si estaba en el viejo. Si no, igual."""
+    if anfitrion(url) != anfitrion(vieja):
+        return url
+    n = urlsplit(nueva)
+    return urlunsplit(urlsplit(url)._replace(scheme=n.scheme, netloc=n.netloc))
+
+
+@transaction.atomic
+def resolver_web(grupo, aceptar):
+    """Aprueba el cambio de web y, si lo pidieron, muda los enlaces. Devuelve cuántos."""
+    vieja, nueva, mudados = grupo.web, grupo.web_nueva, []
+    if aceptar:
+        if grupo.web_mudar and vieja:
+            for lan in grupo.lanzamientos.only("pk", "url"):
+                url = cambiar_dominio(lan.url, vieja, nueva)
+                if url != lan.url and len(url) <= 500:
+                    lan.url, lan.fallos, lan.comprobado = url, 0, None
+                    mudados.append(lan)
+            Lanzamiento.objects.bulk_update(mudados, ["url", "fallos", "comprobado"], batch_size=500)
+        if grupo.feed:
+            grupo.feed = cambiar_dominio(grupo.feed, vieja, nueva)
+        grupo.web = nueva
+    grupo.web_nueva, grupo.web_mudar = "", False
+    grupo.save()
+    for m in grupo.miembros.filter(responsable=True).select_related("usuario"):
+        notificar(m.usuario, f"web:{grupo.pk}:{timezone.now():%Y%m%d%H%M%S}",
+                  f"{grupo}: tu web ahora es {nueva}." if aceptar
+                  else f"{grupo}: no hemos aceptado el cambio de web a {nueva}.",
+                  reverse("gestionar", args=[grupo.slug]))
+    return len(mudados)
+
+
+def poner_estado(traduccion, antes):
+    """Guarda cómo va la traducción y mantiene al día el «completa» de la ficha."""
+    traduccion.save()
+    if (traduccion.estado == "completa") != (antes == "completa"):
+        completa = Traduccion.objects.filter(novela=traduccion.novela_id, estado="completa").exists()
+        Novela.objects.filter(pk=traduccion.novela_id).update(traduccion_completa=completa)
+
+
+def estrenar(novela):
+    """Una novela recién aprobada: sus capítulos ya enviados entran hoy en Novedades."""
+    Lanzamiento.objects.filter(
+        novela=novela, revision="publicado", en_novedades=True, fecha__lt=timezone.now(),
+    ).update(fecha=timezone.now())
+    recalcular_lanzamientos(novela.pk)
+    uno_por_grupo = {lan.grupo_id: lan for lan in Lanzamiento.objects.filter(
+        novela=novela, revision="publicado").select_related("novela", "grupo")}
+    for lan in uno_por_grupo.values():
+        avisar_grupo(lan)

@@ -182,3 +182,13 @@ input[type=checkbox]{width:1.35rem;height:1.35rem;flex:none}input[type=file]{pad
 .bienvenida{font-size:1.1rem;max-width:62ch;margin:0 0 1.6rem;text-wrap:pretty}
 .avisos li>div{min-width:0;overflow-wrap:anywhere}.avisos .enlace{white-space:nowrap}
 .meses th{white-space:nowrap;padding-right:.7rem}
+/* cuenta de grupo */
+.secciones{margin-bottom:1.4rem;border-bottom:1px solid var(--raya)}.izquierda{margin-inline:0}.arriba{margin-top:.4rem}.rompe{overflow-wrap:anywhere}
+.obras{list-style:none;margin:0;padding:0;border-top:2px solid var(--tinta)}.obras li{display:grid;grid-template-columns:46px minmax(0,1fr) auto auto;gap:.4rem 1.2rem;align-items:center;padding:.7rem 0;border-bottom:1px solid var(--raya)}
+.obras .nombre{display:block;padding:.2rem 0;font-weight:600;color:var(--tinta);text-decoration:none}.obras .nombre:hover{text-decoration:underline}
+.estado{font-size:.92rem;white-space:nowrap;padding:.45rem 0}.estado::before{content:"";display:inline-block;width:.6rem;height:.6rem;border-radius:50%;background:var(--suave);margin-right:.45rem}.estado-activa::before,.estado-completa::before{background:var(--verde-txt)}.estado-pausa::before{background:var(--tag)}.estado-dejada::before,.estado-licenciada::before{background:var(--rojo)}
+.verificado{font-size:.88rem;color:var(--verde-txt);font-weight:600;white-space:nowrap}
+.copiar{display:flex;gap:.6rem}.copiar input{font-family:ui-monospace,monospace;font-size:.9rem}.copiar .boton{flex:none}
+.junto{display:flex;flex-wrap:wrap;gap:.2rem 1.1rem;justify-content:flex-end}.semanas th{white-space:nowrap;padding-right:.7rem;font-weight:400}.hilera small{display:block}
+@media(max-width:640px){.obras li{grid-template-columns:46px minmax(0,1fr) auto}.obras li>a:first-child{grid-row:1/3}.obras li>div{grid-column:2/4}.obras .estado{grid-column:2}.obras .boton{grid-column:3;padding:.45rem .7rem;font-size:.92rem}}
+@media(max-width:640px){.secciones{gap:.85rem;font-size:.96rem}}

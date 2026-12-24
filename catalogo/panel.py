@@ -5,7 +5,7 @@ from datetime import timedelta
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.db.models import Sum
+from django.db.models import Count, Sum
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -14,7 +14,10 @@ from django.views.decorators.http import require_POST
 from cuentas.models import Entrada, Usuario
 
 from . import importar
-from .models import Aviso, BusquedaFallida, Genero, Grupo, Lanzamiento, Novela, Resena, Visita
+from .models import (
+    Aviso, BusquedaFallida, Genero, Grupo, Lanzamiento, Novela, Resena, SolicitudGrupo, Visita,
+)
+from .servicios import capitulos_para_equipo, enlaces_caidos, resolver_solicitud, resolver_web
 
 MODELOS = {"novela": Novela, "grupo": Grupo, "capitulo": Lanzamiento, "aviso": Aviso}
 
@@ -49,10 +52,13 @@ def panel(request):
         "novelas": Novela.objects.filter(**pendientes).select_related("enviado_por").prefetch_related(
             "autores", "generos").order_by("creado")[:20],
         "grupos": Grupo.objects.filter(**pendientes).select_related("enviado_por").order_by("creado")[:20],
-        "capitulos": Lanzamiento.objects.filter(**pendientes).select_related(
+        "solicitudes": SolicitudGrupo.objects.filter(estado="pendiente").exclude(
+            grupo__revision="rechazado").select_related("grupo", "usuario").order_by("creado")[:30],
+        "webs": Grupo.objects.exclude(web_nueva="").annotate(caps=Count("lanzamientos"))[:30],
+        "capitulos": capitulos_para_equipo().select_related(
             "novela", "grupo", "enviado_por").order_by("novela__titulo", "capitulo")[:100],
         "avisos": Aviso.objects.filter(resuelto=False).select_related("usuario").order_by("creado")[:30],
-        "caidos": Lanzamiento.objects.filter(revision="publicado", fallos__gte=2).select_related(
+        "caidos": enlaces_caidos().select_related(
             "novela", "grupo").order_by("novela__titulo", "capitulo")[:100],
         "cifras": cifras, "feeds": Grupo.objects.exclude(feed="").order_by("nombre"),
         "busquedas": BusquedaFallida.objects.order_by("-veces", "-ultima")[:15],
@@ -78,7 +84,7 @@ def revisar(request, tipo):
     elif tipo == "capitulo" and accion == "retirar":
         n = 0
         for obj in Lanzamiento.objects.filter(pk__in=ids, revision="publicado"):
-            obj.revision, obj.enviado_por = "rechazado", None  # no es un envío rechazado
+            obj.revision = "rechazado"
             obj.save()
             n += 1
         messages.success(request, f"Retirados: {n}.")
@@ -95,17 +101,35 @@ def revisar(request, tipo):
 
 @equipo
 @require_POST
+def solicitud(request, pk):
+    s = get_object_or_404(SolicitudGrupo.objects.select_related("grupo", "usuario"), pk=pk, estado="pendiente")
+    aceptar = request.POST.get("accion") == "aceptar"
+    resolver_solicitud(s, aceptar)
+    messages.success(request, f"{s.usuario.username} ya lleva {s.grupo}." if aceptar else "Petición rechazada.")
+    return redirect("panel")
+
+
+@equipo
+@require_POST
+def web(request, pk):
+    g = get_object_or_404(Grupo.objects.exclude(web_nueva=""), pk=pk)
+    aceptar = request.POST.get("accion") == "aceptar"
+    n = resolver_web(g, aceptar)
+    messages.success(request, f"{g}: web cambiada. Capítulos pasados al dominio nuevo: {n}." if aceptar
+                     else f"{g}: cambio rechazado.")
+    return redirect("panel")
+
+
+@equipo
+@require_POST
 def leer_feed(request, pk):
-    from .feeds import indice_titulos, traer
+    from .feeds import leer
     g = get_object_or_404(Grupo.objects.exclude(feed=""), pk=pk)
-    try:
-        nuevos, dudosos = traer(g, indice_titulos())
-        estado = f"Sin reconocer ({len(dudosos)}): " + " · ".join(dudosos[:5]) if dudosos else ""
+    nuevos, _, bien = leer(g)
+    if bien:
         messages.success(request, f"{g}: {nuevos} capítulos nuevos.")
-    except Exception as e:
-        estado = f"No se pudo leer: {e}"
+    else:
         messages.error(request, f"{g}: no se pudo leer el feed.")
-    Grupo.objects.filter(pk=pk).update(feed_leido=timezone.now(), feed_estado=estado[:500])
     return redirect("panel")
 
 

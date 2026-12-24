@@ -26,6 +26,8 @@ ESQUEMA = "http" if DEBUG else "https"
 ALLOWED_HOSTS = ["*"] if DEBUG else [
     h.strip() for h in os.environ.get("ALLOWED_HOSTS", DOMINIO).split(",") if h.strip()
 ]
+# Las webs de los grupos ven que la visita viene de aquí (solo el dominio, nunca la página).
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 CSRF_TRUSTED_ORIGINS = [] if DEBUG else [f"https://{h.lstrip('.')}" for h in ALLOWED_HOSTS]
 
 INSTALLED_APPS = [

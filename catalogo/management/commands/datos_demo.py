@@ -8,7 +8,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from catalogo.models import (
-    EnLista, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Novela, Persona, Relacion, Resena, Visita,
+    ClicDia, EnLista, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Miembro, Novela, Persona, Relacion,
+    Resena, Traduccion, Visita,
 )
 from catalogo.servicios import recalcular_lanzamientos
 from cuentas.models import Entrada, Usuario
@@ -100,4 +101,14 @@ class Command(BaseCommand):
             l = Lista.objects.create(usuario=azar.choice(lectores), titulo=tit, descripcion=desc)
             for i in ids:
                 EnLista.objects.create(lista=l, novela=novelas[i])
+        # Un grupo con cuenta, para ver cómo se lleva.
+        Miembro.objects.create(grupo=grupos[0], usuario=lectores[0], responsable=True)
+        suyas = [n for n in novelas if n.lanzamientos.filter(grupo=grupos[0]).exists()]
+        ClicDia.objects.bulk_create([
+            ClicDia(grupo=grupos[0], novela=n, dia=(ahora - timedelta(days=d)).date(), total=azar.randint(2, 40))
+            for n in suyas for d in range(80)])
+        for n in suyas:
+            Lanzamiento.objects.filter(grupo=grupos[0], novela=n).update(clics=azar.randint(120, 260))
+        if len(suyas) > 1:
+            Traduccion.objects.create(grupo=grupos[0], novela=suyas[1], estado="pausa")
         self.stdout.write(self.style.SUCCESS(f"{len(novelas)} novelas inventadas."))

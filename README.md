@@ -70,9 +70,17 @@ docker compose start web tareas
   se reconocen bien, marca «publicar sin revisar». Si un título no se reconoce, añade a la novela
   ese nombre en «otros títulos». Con Docker se lee cada media hora; en tu PC, desde el panel o con
   `python manage.py traer_capitulos`.
+- **Cuentas de grupo:** quien traduce pulsa «Este es mi grupo» en su página (o lo añade nuevo) y la
+  petición te sale en el panel. Asegúrate de que es del grupo antes de aceptar: el código en su web
+  es buena señal, pero podría estar en un comentario. Desde entonces publica sin revisión los
+  capítulos que enlacen **a su propia web**; los que vayan a otra te siguen llegando a ti. También
+  confirma lo que envían los lectores en su nombre (a ti te llega si pasan 3 días), conecta su feed,
+  dice cómo va cada novela y ve las visitas que le mandas. Un cambio de web lo apruebas tú. Lo que
+  retires tú solo vuelve si lo apruebas tú. Para quitar a alguien: Trastienda → Grupos.
+  Enseña `/para-grupos/` a los grupos que quieras invitar.
 - **Cargar una novela con muchos capítulos:** en «Añadir capítulo», rellena «Hasta el capítulo» y
   pon `{n}` en el enlace donde va el número. Se crean todos y en Novedades solo sale el último.
-  La opción aparece para el equipo y los colaboradores de confianza.
+  La opción aparece para el equipo, los colaboradores de confianza y los grupos con cuenta.
 - **Enlaces caídos:** el sitio repasa los capítulos poco a poco; los que ya no existen salen en el panel.
 - **Correo:** si configuras `EMAIL_HOST`, los lectores confirman su correo antes de publicar.
 - **Colaboradores:** marca «colaborador de confianza» en un usuario y lo que envíe se publica solo.

@@ -1,5 +1,6 @@
 from django.urls import path
 
+from . import gestion as g
 from . import panel
 from . import views as v
 
@@ -27,11 +28,26 @@ urlpatterns = [
     path("panel/", panel.panel, name="panel"),
     path("panel/importar/", panel.importar_novelas, name="importar_novelas"),
     path("panel/importar/plantilla.csv", panel.plantilla_novelas, name="plantilla_novelas"),
+    path("panel/solicitud/<int:pk>/", panel.solicitud, name="resolver_solicitud"),
+    path("panel/web/<int:pk>/", panel.web, name="resolver_web"),
     path("panel/revisar/<slug:tipo>/", panel.revisar, name="revisar"),
     path("panel/feed/<int:pk>/", panel.leer_feed, name="leer_feed"),
     path("ir/<int:pk>/", v.ir, name="ir"),
     path("resena/<int:pk>/util/", v.resena_util, name="resena_util"),
     path("grupos/", v.grupos, name="grupos"),
+    path("grupo/<slug:slug>/es-mio/", g.reclamar, name="reclamar_grupo"),
+    path("grupo/<slug:slug>/gestionar/", g.resumen, name="gestionar"),
+    path("grupo/<slug:slug>/gestionar/revisar/", g.revisar, name="gestionar_revisar"),
+    path("grupo/<slug:slug>/gestionar/capitulos/", g.capitulos, name="gestionar_capitulos"),
+    path("grupo/<slug:slug>/gestionar/capitulos/<int:pk>/", g.capitulo, name="gestionar_capitulo"),
+    path("grupo/<slug:slug>/gestionar/novela/<slug:novela>/", g.traduccion, name="gestionar_novela"),
+    path("grupo/<slug:slug>/gestionar/visitas/", g.cifras, name="gestionar_cifras"),
+    path("grupo/<slug:slug>/gestionar/miembros/", g.miembros, name="gestionar_miembros"),
+    path("grupo/<slug:slug>/gestionar/miembros/nuevo/", g.miembro_nuevo, name="miembro_nuevo"),
+    path("grupo/<slug:slug>/gestionar/miembros/<int:pk>/", g.miembro_cambiar, name="miembro_cambiar"),
+    path("grupo/<slug:slug>/gestionar/ajustes/", g.ajustes, name="gestionar_ajustes"),
+    path("grupo/<slug:slug>/gestionar/feed/leer/", g.leer_feed, name="gestionar_leer_feed"),
+    path("grupo/<slug:slug>/gestionar/feed/buscar/", g.buscar_feed, name="gestionar_buscar_feed"),
     path("grupo/<slug:slug>/", v.grupo, name="grupo"),
     path("listas/", v.listas, name="listas"),
     path("listas/nueva/", v.lista_editar, name="lista_nueva"),
@@ -42,6 +58,7 @@ urlpatterns = [
     path("enviar/grupo/", v.proponer_grupo, name="proponer_grupo"),
     path("aviso/", v.aviso, name="aviso"),
     path("privacidad/", v.pagina_fija, {"nombre": "privacidad"}, name="privacidad"),
+    path("para-grupos/", v.pagina_fija, {"nombre": "para_grupos"}, name="para_grupos"),
     path("condiciones/", v.pagina_fija, {"nombre": "condiciones"}, name="condiciones"),
     path("derechos/", v.pagina_fija, {"nombre": "derechos"}, name="derechos"),
 ]

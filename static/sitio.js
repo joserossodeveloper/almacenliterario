@@ -75,8 +75,10 @@
 
 // En el móvil el menú se desliza: que se vea la sección actual.
 {
-  const nav = document.querySelector(".pasillos"), a = nav?.querySelector("[aria-current]");
-  if (a) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+  document.querySelectorAll(".pasillos, .pestanas").forEach((nav) => {
+    const a = nav.querySelector("[aria-current]");
+    if (a) nav.scrollLeft += a.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - a.offsetWidth) / 2;
+  });
 }
 
 // Marcar todas las novelas de la página del estante.
@@ -90,3 +92,15 @@
     });
   }
 }
+
+// Copiar un código con un toque.
+document.querySelectorAll("[data-copiar]").forEach((b) => {
+  const caja = b.previousElementSibling;
+  b.hidden = false;
+  b.addEventListener("click", async () => {
+    caja.select();
+    try { await navigator.clipboard.writeText(caja.value); } catch { document.execCommand("copy"); }
+    b.textContent = "Copiado";
+    setTimeout(() => { b.textContent = "Copiar"; }, 2000);
+  });
+});

@@ -31,6 +31,8 @@ def _entrada(instance, **kw):
 def _novela(instance, raw=False, **kw):
     if raw:
         return
+    if instance.revision == "publicado" and instance.revision_anterior == "pendiente":
+        servicios.estrenar(instance)
     servicios.reindexar(instance)
     servicios.avisar_autores(instance)
     servicios.avisar_envio(instance, instance.titulo, instance.get_absolute_url())
@@ -39,6 +41,8 @@ def _novela(instance, raw=False, **kw):
 @receiver(post_save, sender=Grupo)
 def _grupo(instance, raw=False, **kw):
     if not raw:
+        if instance.revision == "rechazado":
+            instance.solicitudes.filter(estado="pendiente").update(estado="rechazada")
         url = instance.get_absolute_url() if instance.revision == "publicado" else reverse("grupos")
         servicios.avisar_envio(instance, instance.nombre, url)
 

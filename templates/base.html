@@ -31,6 +31,7 @@
     <a class="icono campana" href="{% url 'notificaciones' %}" aria-label="Avisos{% if sin_leer %}: {{ sin_leer }} sin leer{% endif %}"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M6 17V11a6 6 0 0 1 12 0v6l1.500 2h-15zM10 21.500h4"/></svg>{% if sin_leer %}<b class="cuantos">{{ sin_leer }}</b>{% endif %}</a>
     <details class="menu"><summary>{{ user.username|truncatechars:14 }}</summary><div>
       <a href="{{ user.get_absolute_url }}">Mi perfil</a><a href="{% url 'para_ti' %}">Para ti</a><a href="{% url 'resumen' %}">Mi año</a><a href="{% url 'siguiendo' %}">Siguiendo</a><a href="{% url 'filtros' %}">Filtrar novedades</a><a href="{% url 'lista_nueva' %}">Nueva lista</a><a href="{% url 'proponer_novela' %}">Añadir una novela</a><a href="{% url 'ajustes' %}">Ajustes</a>
+      {% for g in mis_grupos %}<a href="{% url 'gestionar' g.slug %}">{{ g.nombre|truncatechars:22 }}{% if g.por_confirmar %} <b class="cuantos" title="Capítulos por confirmar">{{ g.por_confirmar }}</b>{% endif %}</a>{% endfor %}
       {% if user.is_staff %}<a href="{% url 'panel' %}">Panel{% if por_revisar %} <b class="cuantos">{{ por_revisar }}</b>{% endif %}</a>{% endif %}
       <form method="post" action="{% url 'salir' %}">{% csrf_token %}<button>Salir</button></form>
     </div></details>
@@ -57,6 +58,6 @@
 </main>
 <footer class="pie"><div class="ancho">
   <p>{{ NOMBRE_SITIO }} es un índice: no aloja capítulos, enlaza a las webs de quienes los traducen o publican.</p>
-  <nav aria-label="Pie"><a href="{% url 'aviso' %}">Contacto y avisos</a><a href="{% url 'privacidad' %}">Privacidad</a><a href="{% url 'condiciones' %}">Condiciones</a><a href="{% url 'derechos' %}">Derechos de autor</a></nav>
+  <nav aria-label="Pie"><a href="{% url 'aviso' %}">Contacto y avisos</a><a href="{% url 'para_grupos' %}">Para grupos de traducción</a><a href="{% url 'privacidad' %}">Privacidad</a><a href="{% url 'condiciones' %}">Condiciones</a><a href="{% url 'derechos' %}">Derechos de autor</a></nav>
 </div></footer>
 </body></html>

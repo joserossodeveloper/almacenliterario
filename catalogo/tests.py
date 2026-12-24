@@ -13,9 +13,12 @@ from django.utils import timezone
 
 from anuncios.models import Anuncio
 from catalogo import enlaces, feeds, servicios
-from cuentas.models import Entrada, Historial, Notificacion, Usuario
+from cuentas.models import Entrada, Historial, Notificacion, Seguimiento, Usuario
 
-from .models import Aviso, BusquedaFallida, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Novela, Persona, Resena
+from .models import (
+    Aviso, BusquedaFallida, ClicDia, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Miembro, Novela, Persona,
+    Resena, SolicitudGrupo, Traduccion,
+)
 
 
 class Base(TestCase):
@@ -46,7 +49,7 @@ class Paginas(TestCase):
     def rutas(self):
         n = Novela.objects.first()
         fijas = ["inicio", "generos", "manifiesto", "explorar", "clasificacion", "grupos", "listas", "aviso", "privacidad",
-                 "condiciones", "derechos", "robots", "sitemap"]
+                 "condiciones", "derechos", "para_grupos", "robots", "sitemap"]
         yield from (reverse(r) for r in fijas)
         yield from (reverse("clasificacion_periodo", args=[p]) for p in ("mes", "siempre", "nota"))
         for m in (Novela, Genero, Etiqueta, Persona, Grupo, Lista):
@@ -118,8 +121,9 @@ class Catalogo(Base):
         self.assertEqual(titulos(g=["accion"], gx=["horror"]), {"Otra"})
 
     def test_ir_cuenta_y_redirige(self):
-        r = self.client.get(reverse("ir", args=[self.caps[0].pk]))
-        self.assertRedirects(r, "https://example.com/1", fetch_redirect_response=False)
+        for agente in ("Firefox", "Firefox", "Googlebot"):
+            r = self.client.get(reverse("ir", args=[self.caps[0].pk]), headers={"user-agent": agente})
+            self.assertRedirects(r, "https://example.com/1", fetch_redirect_response=False)
         self.caps[0].refresh_from_db()
         self.assertEqual(self.caps[0].clics, 1)
 
@@ -735,3 +739,343 @@ class Enlaces(Base):
         with mock.patch("catalogo.enlaces.existe", return_value=True):
             self.assertEqual(enlaces.comprobar(por_web=2), 2)
         self.assertTrue(enlaces.existe("http://127.0.0.1/x"))  # no se mira la red interna
+
+
+class Grupos(Base):
+    """Cuentas de grupo: quién entra, qué puede publicar y qué no puede saltarse."""
+
+    def setUp(self):
+        super().setUp()
+        self.grupo.web = "https://www.linterna.net/"
+        self.grupo.save()
+        self.base = f"/grupo/{self.grupo.slug}/"
+        self.g = self.base + "gestionar/"
+
+    def dar(self, usuario=None, responsable=True):
+        m = Miembro.objects.create(grupo=self.grupo, usuario=usuario or self.ana, responsable=responsable)
+        self.client.force_login(m.usuario)
+        return m
+
+    def capitulo(self, url, n="9", **mas):
+        self.client.post(reverse("proponer_capitulo", args=[self.n.slug]),
+                         {"grupo": self.grupo.pk, "capitulo": n, "url": url, **mas})
+        return Lanzamiento.objects.filter(capitulo=n).order_by("-pk").first()
+
+    def test_que_enlaces_son_suyos(self):
+        for url, suyo in (
+            ("https://linterna.net/c1", True), ("http://www.linterna.net/c1", True),
+            ("https://blog.linterna.net/c1", True), ("https://LINTERNA.net:443/x", True),
+            ("https://linterna.net.malo.com/", False), ("https://malolinterna.net/", False),
+            ("https://linterna.net@malo.com/", False), ("https://malo.com\\@linterna.net/", False),
+            ("https://malo.com/?linterna.net", False), ("https://[roto", False), ("", False)):
+            self.assertEqual(self.grupo.es_suyo(url), suyo, url)
+        self.assertFalse(Grupo(nombre="Sin web").es_suyo("https://cualquiera.com/"))
+
+    def test_pedir_y_recibir_la_cuenta(self):
+        self.client.force_login(self.ana)
+        self.assertEqual(self.client.get(self.g).status_code, 404)
+        self.assertContains(self.client.get(self.base), "Este es mi grupo")
+        with mock.patch.object(feeds, "descargar", return_value=b"<p>nada</p>"):
+            self.assertContains(self.client.post(self.base + "es-mio/", {"prueba": ""}), "Pon el código en tu web")
+            self.assertFalse(SolicitudGrupo.objects.exists())
+            self.client.post(self.base + "es-mio/", {"prueba": "Soy Ana en el Discord"})
+        s = SolicitudGrupo.objects.get()
+        self.assertIsNone(s.codigo_visto)
+        with mock.patch.object(feeds, "descargar", return_value=f"<p>{s.codigo}</p>".encode()):
+            self.client.post(self.base + "es-mio/", {"prueba": "Soy Ana"})
+        s.refresh_from_db()
+        self.assertIsNotNone(s.codigo_visto)
+        self.assertEqual(self.client.get(self.g).status_code, 404)  # el código solo no da acceso
+        self.assertEqual(self.client.post(f"/panel/solicitud/{s.pk}/", {"accion": "aceptar"}).status_code, 403)
+        otra = SolicitudGrupo(grupo=self.grupo, usuario=self.beto)
+        self.assertNotEqual(otra.codigo, s.codigo)
+
+        self.client.force_login(self.jefa)
+        self.assertContains(self.client.get("/panel/"), "Su código está en la web")
+        self.client.post(f"/panel/solicitud/{s.pk}/", {"accion": "aceptar"})
+        self.client.force_login(self.ana)
+        self.assertEqual(self.client.get(self.g).status_code, 200)
+        self.assertIn("Ya puedes llevar", self.ana.notificaciones.get().texto)
+        self.assertContains(self.client.get("/"), self.g)
+        self.client.force_login(self.beto)  # ya tiene quien lo lleve
+        self.client.post(self.base + "es-mio/", {"prueba": "yo"})
+        self.assertEqual(SolicitudGrupo.objects.count(), 1)
+        self.assertContains(self.client.get(self.base + "es-mio/"), "Pídele que te añada")
+
+    def test_grupo_nuevo_con_cuenta(self):
+        self.client.force_login(self.ana)
+        d = {"nombre": "Faro", "web": "https://faro.org", "soy": "on", "prueba": "x"}
+        self.assertContains(self.client.post("/enviar/grupo/", {**d, "web": ""}), "Hace falta")
+        self.assertContains(self.client.post("/enviar/grupo/", {**d, "prueba": ""}), "Cuéntanos cómo")
+        self.assertContains(self.client.post("/enviar/grupo/", {**d, "web": "http://linterna.net"}),
+                            "Esa web ya es la de Linterna")
+        self.client.post("/enviar/grupo/", d)
+        s = SolicitudGrupo.objects.get()
+        self.assertEqual((s.usuario, s.grupo.revision), (self.ana, "pendiente"))
+        self.client.force_login(self.jefa)
+        self.client.post(f"/panel/solicitud/{s.pk}/", {"accion": "aceptar"})
+        self.client.force_login(self.ana)
+        self.assertEqual(self.client.get("/grupo/faro/gestionar/").status_code, 200)
+
+    def test_rechazar_el_grupo_cierra_la_peticion(self):
+        g = Grupo.objects.create(nombre="Falso", revision="pendiente")
+        s = SolicitudGrupo.objects.create(grupo=g, usuario=self.ana)
+        g.revision = "rechazado"
+        g.save()
+        s.refresh_from_db()
+        self.assertEqual(s.estado, "rechazada")
+
+    def test_publica_directo_solo_a_su_web(self):
+        self.dar(responsable=False)
+        r = self.client.get(reverse("proponer_capitulo", args=[self.n.slug]))
+        self.assertEqual((r.context["form"].initial["grupo"], r.context["form"].initial["capitulo"]),
+                         (self.grupo, 4))
+        self.assertEqual(self.capitulo("https://linterna.net/9").revision, "publicado")
+        self.assertFalse(self.ana.notificaciones.exists())  # publicar lo propio no necesita aviso
+        self.assertEqual(self.capitulo("https://malo.com/10", "10").revision, "pendiente")
+        otro = Grupo.objects.create(nombre="Otro", web="https://linterna.net/otro")
+        self.assertEqual(self.capitulo("https://linterna.net/11", "11", grupo=otro.pk).revision, "pendiente")
+        self.client.force_login(self.beto)
+        self.assertEqual(self.capitulo("https://linterna.net/12", "12").revision, "pendiente")
+
+    def test_en_bloque_solo_a_su_web(self):
+        self.dar()
+        r = reverse("proponer_capitulo", args=[self.n.slug])
+        d = {"grupo": self.grupo.pk, "capitulo": "20", "hasta": "40"}
+        self.assertContains(self.client.post(r, {**d, "url": "https://malo.com/{n}"}), "Varios de golpe")
+        self.client.post(r, {**d, "url": "https://{n}.malo.com/"})
+        self.assertFalse(Lanzamiento.objects.filter(capitulo__gte=20).exists())
+        Lanzamiento.objects.create(novela=self.n, grupo=self.grupo, capitulo=30, revision="rechazado",
+                                   url="https://linterna.net/30")
+        self.client.post(r, {**d, "url": "https://linterna.net/{n}"})
+        nuevos = Lanzamiento.objects.filter(capitulo__gte=20, revision="publicado")
+        self.assertEqual((nuevos.count(), nuevos.filter(capitulo=30).exists()), (20, False))
+
+    def test_lo_que_retira_el_equipo_no_vuelve(self):
+        self.dar()
+        lan = self.capitulo("https://linterna.net/9")
+
+        def ir(accion):
+            self.client.post(self.g + "revisar/", {"id": lan.pk, "accion": accion})
+
+        ir("retirar")
+        lan.refresh_from_db()
+        self.assertEqual(lan.revision, "rechazado")
+        self.assertContains(self.client.get(self.g + "capitulos/?ver=retirados"), "linterna.net/9")
+        ir("recuperar")
+        lan.refresh_from_db()
+        self.assertEqual((lan.revision, lan.retirado_grupo), ("publicado", False))
+        self.client.force_login(self.jefa)
+        self.client.post("/panel/revisar/capitulo/", {"id": lan.pk, "accion": "retirar"})
+        self.client.force_login(self.ana)
+        ir("recuperar")
+        ir("publicar")
+        lan.refresh_from_db()
+        self.assertEqual(lan.revision, "rechazado")
+        self.assertNotContains(self.client.get(self.g + "capitulos/?ver=retirados"), "linterna.net/9")
+        self.assertEqual(self.client.get(f"{self.g}capitulos/{lan.pk}/").status_code, 404)
+        for url in ("https://linterna.net/9", "https://linterna.net/9?otra"):  # ni cambiando el enlace
+            lan = self.capitulo(url)
+            self.assertEqual(lan.revision, "pendiente")
+            ir("publicar")  # ni confirmándoselo él mismo
+            lan.refresh_from_db()
+            self.assertEqual(lan.revision, "pendiente")
+            self.assertEqual(self.client.get(self.g).context["ajenos"], [lan])
+            lan.delete()
+        self.grupo.feed, self.grupo.feed_directo = "https://linterna.net/feed/", True
+        feeds.traer(self.grupo, feeds.indice_titulos(),
+                    ATOM.replace("c20", "c9").replace('"/20"', '"/9-bis"').encode())
+        self.assertEqual(Lanzamiento.objects.get(url__contains="9-bis").revision, "pendiente")
+
+    def test_enlace_caido_se_puede_reponer(self):
+        self.dar()
+        lan = self.capitulo("https://linterna.net/9")
+        Lanzamiento.objects.filter(pk=lan.pk).update(fallos=3, revision="rechazado")
+        self.assertEqual(self.capitulo("https://linterna.net/nueve").revision, "publicado")
+
+    def test_solo_toca_lo_suyo(self):
+        self.dar()
+        otro = Grupo.objects.create(nombre="Otro", web="https://otro.com")
+        ajeno = Lanzamiento.objects.create(novela=self.n, grupo=otro, capitulo=50, url="https://otro.com/1")
+        self.client.post(self.g + "revisar/", {"id": ajeno.pk, "accion": "retirar"})
+        ajeno.refresh_from_db()
+        self.assertEqual(ajeno.revision, "publicado")
+        self.assertEqual(self.client.get(f"{self.g}capitulos/{ajeno.pk}/").status_code, 404)
+        self.assertEqual(self.client.get("/grupo/otro/gestionar/").status_code, 404)
+
+    def test_corregir_un_capitulo(self):
+        self.dar(responsable=False)
+        lan = self.capitulo("https://linterna.net/9")
+        Lanzamiento.objects.filter(pk=lan.pk).update(fallos=3)
+        r = f"{self.g}capitulos/{lan.pk}/"
+        self.assertContains(self.client.post(r, {"capitulo": "9", "url": "https://malo.com/"}), "enlace a la web")
+        self.client.post(self.g + "revisar/", {"id": lan.pk, "accion": "funciona"})
+        self.client.post(r, {"capitulo": "9.5", "url": "https://linterna.net/9b"})
+        lan.refresh_from_db()
+        self.assertEqual((float(lan.capitulo), lan.url, lan.fallos), (9.5, "https://linterna.net/9b", 0))
+
+    def test_confirma_lo_que_mandan_los_lectores(self):
+        self.client.force_login(self.beto)
+        bueno, ajeno = self.capitulo("https://linterna.net/9"), self.capitulo("https://malo.com/10", "10")
+        self.assertEqual(servicios.capitulos_para_equipo().count(), 2)  # aún nadie lleva el grupo
+        self.dar()
+        self.assertEqual(servicios.capitulos_para_equipo().count(), 0)
+        r = self.client.get(self.g)
+        self.assertEqual((r.context["por_confirmar"], r.context["ajenos"]), ([bueno], [ajeno]))
+        self.client.post(self.g + "revisar/", {"id": [bueno.pk, ajeno.pk], "accion": "publicar"})
+        bueno.refresh_from_db(), ajeno.refresh_from_db()
+        self.assertEqual((bueno.revision, ajeno.revision), ("publicado", "pendiente"))
+        self.assertIn("ya está publicado", self.beto.notificaciones.get().texto)
+        Lanzamiento.objects.filter(pk=ajeno.pk).update(creado=timezone.now() - timedelta(days=4))
+        self.assertEqual(servicios.capitulos_para_equipo().get(), ajeno)  # el grupo no lo resolvió
+        self.assertEqual(self.capitulo("https://malo.com/11", "11").revision, "pendiente")
+        self.assertEqual(servicios.capitulos_para_equipo().count(), 2)  # el suyo a otra web, enseguida
+
+    def test_solo_el_grupo(self):
+        Grupo.objects.update(solo_miembros=True)
+        self.client.force_login(self.beto)
+        self.assertIsNone(self.capitulo("https://linterna.net/9"))
+        self.dar()
+        self.assertEqual(self.capitulo("https://linterna.net/9").revision, "publicado")
+
+    def test_novela_en_revision(self):
+        self.dar()
+        Seguimiento.objects.create(usuario=self.beto, grupo=self.grupo)
+        self.n = Novela.objects.create(titulo="Estreno", sinopsis="x", revision="pendiente", enviado_por=self.ana)
+        lan = self.capitulo("https://linterna.net/9")
+        Lanzamiento.objects.filter(pk=lan.pk).update(fecha=timezone.now() - timedelta(days=5))
+        self.assertContains(self.client.get(self.g), "la ficha espera revisión")
+        self.assertNotContains(self.client_class().get("/"), "Estreno")
+        self.assertEqual(self.client_class().get(f"/ir/{lan.pk}/").status_code, 404)
+        self.assertFalse(self.beto.notificaciones.exists())
+        self.client.force_login(self.jefa)
+        self.client.post("/panel/revisar/novela/", {"id": self.n.pk, "accion": "publicado"})
+        self.assertEqual(self.client_class().get("/").context["pagina"][0], lan)  # estrena hoy
+        self.assertIn("empezó a traducir", self.beto.notificaciones.get().texto)
+        suelta = Novela.objects.create(titulo="Ajena", sinopsis="x", revision="pendiente", enviado_por=self.beto)
+        self.client.force_login(self.beto)  # lector sin grupo: espera
+        self.assertEqual(self.client.get(reverse("proponer_capitulo", args=[suelta.slug])).status_code, 404)
+
+    def test_miembros(self):
+        yo = self.dar()
+        self.assertContains(self.client.post(self.g + "miembros/nuevo/", {"usuario": "nadie"}, follow=True), "No hay ningún")
+        self.client.post(self.g + "miembros/nuevo/", {"usuario": "BETO"})
+        beto = Miembro.objects.get(usuario=self.beto)
+        self.assertFalse(beto.responsable)
+        self.assertIn("te ha añadido", self.beto.notificaciones.get().texto)
+
+        def ruta(m):
+            return f"{self.g}miembros/{m.pk}/"
+
+        for accion in ("quitar", "normal"):  # no puede dejar el grupo sin responsable
+            self.client.post(ruta(yo), {"accion": accion})
+        self.assertTrue(Miembro.objects.get(pk=yo.pk).responsable)
+        self.client.force_login(self.beto)
+        for r in ("ajustes/", "miembros/nuevo/", "feed/buscar/"):
+            self.assertEqual(self.client.post(self.g + r).status_code, 404, r)
+        self.assertEqual(self.client.post(ruta(yo), {"accion": "quitar"}).status_code, 404)
+        self.assertEqual(self.client.post(ruta(beto), {"accion": "responsable"}).status_code, 404)
+        self.client.post(ruta(beto), {"accion": "quitar"})
+        self.assertEqual(self.client.get(self.g).status_code, 404)
+
+    def test_mudanza_de_web(self):
+        self.dar()
+        Grupo.objects.update(feed="https://linterna.net/feed/")
+        a, b = self.capitulo("https://linterna.net/9?x=1"), self.capitulo("https://malo.com/10", "10")
+        Lanzamiento.objects.filter(pk=a.pk).update(fallos=2)
+        self.client.post(self.g + "ajustes/", {"que": "web", "web_nueva": "https://faro.org/", "web_mudar": "on"})
+        self.grupo.refresh_from_db()
+        self.assertEqual(self.grupo.web, "https://www.linterna.net/")  # hasta que lo apruebe el equipo
+        self.assertEqual(self.capitulo("https://faro.org/11", "11").revision, "pendiente")
+        self.client.force_login(self.jefa)
+        self.assertContains(self.client.get("/panel/"), "Grupos que cambian de web")
+        self.client.post(f"/panel/web/{self.grupo.pk}/", {"accion": "aceptar"})
+        for x in (self.grupo, a, b):
+            x.refresh_from_db()
+        self.assertEqual((self.grupo.web, self.grupo.feed, self.grupo.web_nueva),
+                         ("https://faro.org/", "https://faro.org/feed/", ""))
+        self.assertEqual((a.url, a.fallos, b.url), ("https://faro.org/9?x=1", 0, "https://malo.com/10"))
+        self.client.force_login(self.ana)
+        self.assertEqual(self.capitulo("https://faro.org/12", "12").revision, "publicado")
+
+    def test_ajustes_y_feed(self):
+        self.dar()
+        r = self.g + "ajustes/"
+        for campo, malo in (("feed", "https://malo.com/feed"), ("discord", "https://malo.com/x"),
+                            ("apoyo", "javascript:alert(1)")):
+            self.assertTrue(self.client.post(r, {"que": "ajustes", campo: malo}).context["form"].errors, campo)
+        portada = b'<link rel="alternate" type="application/rss+xml" href="/comments/feed"><link rel="alternate" type="application/atom+xml" href="/novedades.xml">'
+        atom = ATOM.replace("Corazon de sal", "CDS").encode()
+        with mock.patch.object(feeds, "descargar", side_effect=lambda u, *a: {
+                "https://www.linterna.net/": portada, "https://www.linterna.net/novedades.xml": atom}[u]):
+            self.client.post(self.g + "feed/buscar/")
+            self.grupo.refresh_from_db()
+            self.assertEqual(self.grupo.feed, "https://www.linterna.net/novedades.xml")
+            self.assertIn("Sin reconocer (1)", self.grupo.feed_estado)
+            self.client.post(f"{self.g}novela/{self.n.slug}/", {"estado": "activa", "alias": "CDS, Sal"})
+            self.client.post(self.g + "feed/leer/")
+        lan = Lanzamiento.objects.get(capitulo=20)
+        self.assertEqual((lan.novela, lan.revision), (self.n, "pendiente"))
+        self.assertContains(self.client.get(self.g), "Capítulos por confirmar")
+
+    def test_feed_directo_no_publica_otras_webs(self):
+        self.grupo.feed, self.grupo.feed_directo = "https://linterna.net/feed/", True
+        feeds.traer(self.grupo, feeds.indice_titulos(), ATOM.replace('"/20"', '"https://malo.com/20"').encode())
+        self.assertEqual(Lanzamiento.objects.get(capitulo=20).revision, "pendiente")
+
+    def test_como_va_la_traduccion(self):
+        self.dar()
+        r = f"{self.g}novela/{self.n.slug}/"
+        for estado, ritmo, completa in (("pausa", "En pausa", False), ("completa", "Completa", True),
+                                        ("dejada", "Parada", False), ("activa", "En marcha", False)):
+            self.client.post(r, {"estado": estado})
+            f = self.client.get(self.n.get_absolute_url())
+            self.assertEqual((f.context["ritmo"], f.context["novela"].traduccion_completa), (ritmo, completa))
+        Novela.objects.update(traduccion_completa=True)  # lo marcó el equipo
+        self.client.post(r, {"estado": "activa", "alias": "sal"})
+        self.n.refresh_from_db()
+        self.assertTrue(self.n.traduccion_completa)
+
+    def test_cifras(self):
+        self.dar()
+        for u in (self.client, self.client_class()):
+            for c in (self.caps[0], self.caps[0], self.caps[1]):
+                u.get(f"/ir/{c.pk}/", headers={"user-agent": "Firefox"})
+        self.assertEqual(ClicDia.objects.get().total, 4)
+        ClicDia.objects.create(grupo=self.grupo, novela=self.n, dia=timezone.localdate() - timedelta(days=20), total=5)
+        r = self.client.get(self.g + "visitas/")
+        c = r.context
+        self.assertEqual((c["hoy"], c["dias7"], c["dias30"], sum(s[1] for s in c["semanas"])), (4, 4, 9, 9))
+        self.assertEqual((c["pagina"][0].clics7, c["pagina"][0].clics30, c["pagina"][0].clics), (4, 9, 4))
+
+    def test_origen_visible_salvo_en_privado(self):
+        self.assertEqual(self.client.get("/")["Referrer-Policy"], "strict-origin-when-cross-origin")
+        with override_settings(CLAVE_PRIVADA="x"):
+            self.assertEqual(self.client.get("/acceso/")["Referrer-Policy"], "same-origin")
+
+    def test_caidos_primero_al_grupo(self):
+        Lanzamiento.objects.filter(pk=self.caps[0].pk).update(fallos=2)
+        self.assertEqual(servicios.enlaces_caidos().count(), 1)
+        self.dar()
+        self.assertEqual(servicios.enlaces_caidos().count(), 0)
+        self.assertEqual(self.client.get(self.g).context["caidos"][0], self.caps[0])
+        Lanzamiento.objects.filter(pk=self.caps[0].pk).update(fallos=3)
+        self.assertEqual(servicios.enlaces_caidos().count(), 1)
+
+    def test_todas_las_pantallas(self):
+        self.dar()
+        Traduccion.objects.create(grupo=self.grupo, novela=self.n, estado="pausa")
+        Lanzamiento.objects.filter(pk=self.caps[0].pk).update(fallos=2)
+        for r in ("", "capitulos/", f"capitulos/?novela={self.n.slug}&ver=raro&p=9", "visitas/", "miembros/", "ajustes/",
+                  f"novela/{self.n.slug}/", f"capitulos/{self.caps[0].pk}/"):
+            self.assertEqual(self.client.get(self.g + r).status_code, 200, r)
+        self.assertContains(self.client.get(self.base), "En pausa")
+        self.assertContains(self.client.get(self.base), "Llevar el grupo")
+        self.assertContains(self.client_class().get("/grupos/"), "Verificado")
+        for r in ("", "capitulos/", "ajustes/"):
+            self.assertEqual(self.client_class().get(self.g + r).status_code, 302, r)
+        self.client.force_login(self.jefa)  # el equipo puede ayudar a cualquier grupo
+        self.assertEqual(self.client.get(self.g + "ajustes/").status_code, 200)
+        for m in ("grupo", "solicitudgrupo", "traduccion"):
+            self.assertEqual(self.client.get(f"/trastienda/catalogo/{m}/").status_code, 200)
+        self.assertEqual(self.client.get(f"/trastienda/catalogo/grupo/{self.grupo.pk}/change/").status_code, 200)

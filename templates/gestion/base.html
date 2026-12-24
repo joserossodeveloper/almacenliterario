@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block titulo %}{{ grupo }}: {% block pestana %}{% endblock %} · {{ NOMBRE_SITIO }}{% endblock %}
+{% block cabecera_anuncio %}{% endblock %}
+{% block contenido %}<div class="titular"><h1>{{ grupo }}</h1><a href="{{ grupo.get_absolute_url }}">Ver su página pública</a></div>
+<nav class="pestanas secciones" aria-label="Llevar el grupo">
+<a href="{% url 'gestionar' grupo.slug %}"{% if pestana == "resumen" %} aria-current="page"{% endif %}>Novelas</a>
+<a href="{% url 'gestionar_capitulos' grupo.slug %}"{% if pestana == "capitulos" %} aria-current="page"{% endif %}>Capítulos</a>
+<a href="{% url 'gestionar_cifras' grupo.slug %}"{% if pestana == "cifras" %} aria-current="page"{% endif %}>Visitas</a>
+<a href="{% url 'gestionar_miembros' grupo.slug %}"{% if pestana == "miembros" %} aria-current="page"{% endif %}>Miembros</a>
+{% if manda %}<a href="{% url 'gestionar_ajustes' grupo.slug %}"{% if pestana == "ajustes" %} aria-current="page"{% endif %}>Ajustes</a>{% endif %}</nav>
+{% block dentro %}{% endblock %}{% endblock %}

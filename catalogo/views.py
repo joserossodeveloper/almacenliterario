@@ -25,7 +25,8 @@ from .forms import (
     ResenaForm,
 )
 from .models import (
-    EnLista, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Moderado, Novela, Persona, Resena,
+    EnLista, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Miembro, Moderado, Novela, Persona, Resena,
+    Traduccion,
 )
 
 
@@ -46,12 +47,12 @@ def ip(request):
     return request.META.get(settings.CABECERA_IP or "REMOTE_ADDR") or request.META["REMOTE_ADDR"]
 
 
-def limite_envios(request, form):
+def limite_envios(request, form, maximo=30):
     """Frena el envío masivo. Devuelve True si hay que rechazarlo."""
     quien = request.user.pk if request.user.is_authenticated else ip(request)
     if getattr(request.user, "publica_directo", False):
         return False
-    if servicios.supera_limite(f"envio:{quien}", 30, 3600):
+    if servicios.supera_limite(f"envio:{quien}", maximo, 3600):
         form.add_error(None, "Has enviado muchas cosas en poco tiempo. Prueba dentro de una hora.")
         return True
     return False
@@ -271,6 +272,15 @@ def _datos_buscadores(n):
     return mark_safe(json.dumps(d, ensure_ascii=False).replace("<", "\\u003c"))
 
 
+def _ritmo(n, estados):
+    """Cómo va la traducción en conjunto: basta un grupo activo para que siga en marcha."""
+    if n.traduccion_completa:
+        return "Completa"
+    if not estados or "activa" in estados:
+        return "En marcha"
+    return "En pausa" if "pausa" in estados else "Parada"
+
+
 def novela(request, slug):
     n = novela_o_404(request, slug)
     if n.adulta and not getattr(request.user, "ver_adulto", False) and not request.session.get("adulto"):
@@ -284,9 +294,12 @@ def novela(request, slug):
     lanzamientos = n.lanzamientos.filter(
         revision="publicado", fecha__lte=timezone.now()
     ).select_related("grupo")
-    grupos = Grupo.objects.filter(
-        pk__in=lanzamientos.order_by().values("grupo"), revision="publicado")
+    grupos = list(Grupo.objects.filter(
+        pk__in=lanzamientos.order_by().values("grupo"), revision="publicado"))
     grupo_elegido = request.GET.get("grupo", "")
+    como_va = dict(n.traducciones.values_list("grupo", "estado"))
+    for g in grupos:
+        g.como_va = Traduccion.Estado(como_va.get(g.pk, "activa"))
     if grupo_elegido:
         lanzamientos = lanzamientos.filter(grupo__slug=grupo_elegido)
 
@@ -305,6 +318,7 @@ def novela(request, slug):
         "novela": n, "datos": _datos_buscadores(n),
         "pagina": paginar(request, lanzamientos.order_by("-capitulo", "-fecha"), 30),
         "primero": lanzamientos.order_by("capitulo", "fecha").first(),
+        "ritmo": _ritmo(n, [g.como_va for g in grupos]),
         "grupos": grupos, "grupo_elegido": grupo_elegido,
         "entrada": entrada, "estados": Entrada.Estado.choices, "notas": [5, 4, 3, 2, 1],
         "resenas": resenas[:30], "mi_resena": mia,
@@ -325,7 +339,7 @@ def ir(request, pk):
     """Cuenta el clic y manda al lector a la web del grupo."""
     lan = get_object_or_404(
         Lanzamiento, pk=pk, revision="publicado", novela__revision="publicado")
-    Lanzamiento.objects.filter(pk=pk).update(clics=F("clics") + 1)
+    servicios.contar_clic(request, lan)
     respuesta = HttpResponseRedirect(lan.url)
     respuesta["X-Robots-Tag"] = "noindex, nofollow"
     return respuesta
@@ -446,6 +460,7 @@ def grupos(request):
         caps=Count("lanzamientos", filter=Q(lanzamientos__revision="publicado")),
         caps_mes=Count("lanzamientos", filter=Q(
             lanzamientos__revision="publicado", lanzamientos__fecha__gte=desde)),
+        verificado=Exists(Miembro.objects.filter(grupo=OuterRef("pk"), responsable=True)),
     ).order_by("-caps_mes", "nombre")
     return render(request, "catalogo/grupos.html", {"pagina": paginar(request, qs, 50)})
 
@@ -453,10 +468,15 @@ def grupos(request):
 def grupo(request, slug):
     g = get_object_or_404(Grupo, slug=slug, revision="publicado")
     propios = Lanzamiento.objects.visibles(request.user).filter(grupo=g)
+    novelas = list(Novela.objects.visibles(request.user).filter(
+        pk__in=propios.order_by().values("novela")).order_by("-ultima_fecha")[:60])
+    como_va = {t.novela_id: t for t in g.traducciones.exclude(estado="activa")}
+    for n in novelas:
+        n.como_va = como_va[n.pk].get_estado_display() if n.pk in como_va else ""
     return render(request, "catalogo/grupo.html", {
-        "grupo": g, "siguiendo": _sigue(request, grupo=g),
-        "novelas": Novela.objects.visibles(request.user).filter(
-            pk__in=propios.order_by().values("novela")).order_by("-ultima_fecha")[:60],
+        "grupo": g, "siguiendo": _sigue(request, grupo=g), "novelas": novelas,
+        "verificado": g.miembros.filter(responsable=True).exists(),
+        "lo_llevo": request.user.is_authenticated and g.miembros.filter(usuario=request.user).exists(),
         "pagina": paginar(request, propios.select_related("novela", "grupo"), 30),
     })
 
@@ -528,9 +548,9 @@ def lista_quitar(request, pk):
 
 # ---------- envíos de los lectores ----------
 
-def _enviar(request, form, titulo, texto, boton, volver_a, al_publicar=None):
-    if request.method == "POST" and form.is_valid() and not limite_envios(request, form):
-        directo = request.user.publica_directo
+def _enviar(request, form, titulo, texto, boton, volver_a, al_publicar=None, maximo=30):
+    if request.method == "POST" and form.is_valid() and not limite_envios(request, form, maximo):
+        directo = form.directo() if hasattr(form, "directo") else request.user.publica_directo
         form.instance.enviado_por = request.user
         form.instance.revision = "publicado" if directo else "pendiente"
         obj = form.save()
@@ -554,19 +574,32 @@ def proponer_novela(request):
 @login_required
 @con_correo
 def proponer_grupo(request):
-    return _enviar(request, GrupoForm(request.POST or None), "Añadir un grupo de traducción",
-                   "", "Enviar grupo", "/grupos/")
+    return _enviar(
+        request, GrupoForm(request.POST or None, initial={"soy": "soy" in request.GET}),
+        "Añadir un grupo de traducción", "", "Enviar grupo", "/grupos/")
 
 
 @login_required
 @con_correo
 def proponer_capitulo(request, slug):
-    n = publicada_o_404(slug)
+    n = novela_o_404(request, slug)
+    mis_grupos = Grupo.objects.filter(revision="publicado", miembros__usuario=request.user)
+    if n.revision != "publicado" and not mis_grupos.exists():
+        raise Http404  # solo un grupo prepara capítulos de una novela que aún se revisa
+    # El grupo que pide el enlace, el que ya la traduce o, si solo tiene uno, ese.
+    mio = (mis_grupos.filter(slug=request.GET.get("grupo", "")).first()
+           or mis_grupos.filter(lanzamientos__novela=n).first()
+           or (mis_grupos.first() if mis_grupos.count() == 1 else None))
+    inicial, texto = {}, "Enlaza a la página del grupo o a la publicación oficial, nunca a copias."
+    if mio:
+        ultimo = mio.lanzamientos.filter(novela=n).exclude(revision="rechazado").order_by("-capitulo").first()
+        inicial = {"grupo": mio, "capitulo": int(ultimo.capitulo) + 1 if ultimo else 1,
+                   "volumen": ultimo.volumen if ultimo else None}
+        texto = "Si enlaza a la web de tu grupo, se publica al momento."
     return _enviar(
-        request, LanzamientoForm(
-            request.POST or None, novela=n, en_bloque=request.user.publica_directo), f"Añadir capítulo de {n}",
-        "Enlaza a la página del grupo o a la publicación oficial, nunca a copias.",
-        "Enviar capítulo", n.get_absolute_url(), al_publicar=n)
+        request, LanzamientoForm(request.POST or None, novela=n, usuario=request.user, initial=inicial),
+        f"Añadir capítulo de {n}", texto, "Enviar capítulo", n.get_absolute_url(), al_publicar=n,
+        maximo=200 if mio else 30)
 
 
 def aviso(request):
