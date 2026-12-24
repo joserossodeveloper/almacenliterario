@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% load almacen humanize %}
 {% block titulo %}Panel · {{ NOMBRE_SITIO }}{% endblock %}
-{% block contenido %}<div class="titular"><h1>Panel</h1><a href="{% url 'admin:index' %}">Trastienda completa</a></div>
+{% block contenido %}<div class="titular"><h1>Panel</h1><a href="{% url 'importar_novelas' %}">Importar novelas</a><a href="{% url 'admin:index' %}">Trastienda completa</a></div>
 {% if not novelas and not grupos and not capitulos and not avisos %}<p class="vacio">Nada por revisar.</p>{% endif %}
 {% if capitulos %}<section><h2>Capítulos por revisar</h2><form method="post" action="{% url 'revisar' 'capitulo' %}">{% csrf_token %}
 <ul class="revision">{% for l in capitulos %}<li><input type="checkbox" name="id" value="{{ l.pk }}" checked aria-label="{{ l }}"><div><b>{{ l.novela }}</b> {{ l.codigo }}<br><span class="suave">{{ l.grupo|default:"Sin grupo" }} · {% if l.enviado_por %}de {{ l.enviado_por.username }}{% else %}del feed{% endif %}</span><br><a href="{{ l.url }}" target="_blank" rel="noopener noreferrer nofollow">{{ l.url|truncatechars:70 }}</a></div></li>{% endfor %}</ul>

@@ -10,7 +10,7 @@ class UsuarioAdmin(UserAdmin):
     list_filter = ["confiable", "sin_anuncios", "is_staff", "is_active"]
     fieldsets = UserAdmin.fieldsets + (
         ("almacenliterario", {"fields": [
-            "confiable", "sin_anuncios", "presentacion", "estante_publico", "ver_adulto"]}),
+            "correo_verificado", "confiable", "sin_anuncios", "presentacion", "estante_publico", "ver_adulto"]}),
     )
     add_fieldsets = (
         (None, {"classes": ["wide"], "fields": ["username", "email", "password1", "password2"]}),

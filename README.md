@@ -32,18 +32,32 @@ Pruebas: `DEBUG=1 python manage.py test --parallel`.
 En un servidor con Docker y el dominio apuntando a él:
 
 ```bash
+git clone https://github.com/joserossodeveloper/almacenliterario && cd almacenliterario
 cp .env.ejemplo .env             # y rellénalo
 docker compose up -d --build
 docker compose exec web python manage.py createsuperuser
 ```
 
-Caddy saca el certificado HTTPS. Haz copias de los volúmenes `base` y `datos` (portadas).
+Caddy saca el certificado HTTPS. 
+### Copias de seguridad
+
+Cada día se guarda una en la carpeta `copias/` (las 14 últimas). Descárgalas de vez en cuando:
+si se pierde el servidor, se pierden con él. Para volver a una copia:
+
+```bash
+docker compose stop web tareas
+docker compose exec -T db pg_restore -U almacen -d almacen --clean --if-exists < copias/base_FECHA.dump
+docker compose run --rm -T --no-deps web tar xz -C /datos < copias/portadas_FECHA.tar.gz
+docker compose start web tareas
+```
+
 Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
 
 ## Día a día
 
 - **Panel** (`/panel/`): publica o rechaza lo pendiente con un toque, atiende avisos, mira cómo va
   el sitio y qué novelas busca la gente que aún no tienes.
+- **Importar novelas:** en el panel, descarga la plantilla, rellénala en Excel y súbela.
 - **Capítulos automáticos:** en Trastienda → Grupos, pon el feed de la web del grupo (en WordPress,
   su dirección más `/feed/`), con su permiso. Los capítulos llegan como pendientes; cuando veas que
   se reconocen bien, marca «publicar sin revisar». Si un título no se reconoce, añade a la novela
@@ -52,6 +66,7 @@ Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
 - **Cargar una novela con muchos capítulos:** en «Añadir capítulo», rellena «Hasta el capítulo» y
   pon `{n}` en el enlace donde va el número. Se crean todos y en Novedades solo sale el último.
   La opción aparece para el equipo y los colaboradores de confianza.
+- **Correo:** si configuras `EMAIL_HOST`, los lectores confirman su correo antes de publicar.
 - **Colaboradores:** marca «colaborador de confianza» en un usuario y lo que envíe se publica solo.
 - **Anuncios:** Trastienda → Anuncios (solo superusuarios). Espacios: cabecera, lateral, listado
   y ficha. No salen en fichas para adultos, ni a quien tiene activado el contenido adulto o
@@ -59,7 +74,8 @@ Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
 
 ## Actualizar a una versión nueva
 
-Copia los archivos nuevos encima (tu `db.sqlite3`, `media/` y `.env` no se tocan) y arranca como
+En el servidor: `git pull && docker compose up -d --build`. En tu PC sin Git, copia los archivos
+nuevos encima (tu `db.sqlite3`, `media/` y `.env` no se tocan) y arranca como
 siempre: la base de datos se pone al día sola.
 
 ## Antes de activar la publicidad

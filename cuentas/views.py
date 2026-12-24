@@ -11,11 +11,13 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from catalogo.models import Genero, Novela
-from catalogo.servicios import buscar, recalcular_lectores, supera_limite
+from catalogo import importar as lector
+from catalogo.servicios import anotar_busqueda, buscar, recalcular_lectores, supera_limite
 from catalogo.views import ip, paginar, volver
 
+from .correo import confirmar, enviar_confirmacion, falta_confirmar
 from .forms import AjustesForm, ApuntesForm, BorrarCuentaForm, FiltrosForm, RegistroForm
-from .models import Entrada, Usuario
+from .models import Entrada, Historial, Usuario
 
 
 class Entrar(LoginView):
@@ -54,7 +56,9 @@ def registro(request):
         if supera_limite(f"registro:{ip(request)}", 5, 3600):
             form.add_error(None, "Demasiadas cuentas nuevas desde esta conexión. Prueba más tarde.")
         else:
-            login(request, form.save())
+            usuario = form.save()
+            login(request, usuario)
+            enviar_confirmacion(usuario)
             messages.success(request, "Cuenta creada. Busca una novela y ponla en tu estante.")
             return redirect("explorar")
     return render(request, "registration/registro.html", {"form": form})
@@ -129,12 +133,18 @@ def perfil(request, username):
 
 @login_required
 def ajustes(request):
+    correo = request.user.email
     form = AjustesForm(request.POST or None, instance=request.user)
     if request.method == "POST" and form.is_valid():
-        form.save()
+        if form.cleaned_data["email"] != correo.lower():
+            form.instance.correo_verificado = False
+        usuario = form.save()
+        if usuario.email != correo:
+            enviar_confirmacion(usuario)
         messages.success(request, "Ajustes guardados.")
         return redirect("ajustes")
-    return render(request, "cuentas/ajustes.html", {"form": form})
+    return render(request, "cuentas/ajustes.html", {
+        "form": form, "falta_confirmar": falta_confirmar(request.user)})
 
 
 @login_required
@@ -243,3 +253,65 @@ def filtros(request):
     return render(request, "catalogo/formulario.html", {
         "form": form, "titulo": "Filtrar mis novedades", "boton": "Guardar filtros", "volver_a": "/",
         "texto": "Lo que marques deja de salir en Novedades. En Explorar seguirás encontrándolo todo."})
+
+
+@login_required
+@require_POST
+def reenviar_correo(request):
+    if supera_limite(f"confirmar:{request.user.pk}", 3, 3600):
+        messages.error(request, "Ya te enviamos varios. Mira también en el correo no deseado.")
+    else:
+        enviar_confirmacion(request.user)
+        messages.success(request, f"Enlace enviado a {request.user.email}.")
+    return redirect("ajustes")
+
+
+def confirmar_correo(request, ficha):
+    if confirmar(ficha):
+        messages.success(request, "Correo confirmado. Ya puedes publicar reseñas, listas y novelas.")
+        return redirect("inicio")
+    messages.error(request, "Ese enlace ya no vale. Pide otro desde Ajustes.")
+    return redirect("ajustes")
+
+
+@login_required
+def importar(request):
+    """Trae al estante una lista pegada o un archivo."""
+    datos = {}
+    if request.method == "POST":
+        archivo = request.FILES.get("archivo")
+        texto = request.POST.get("texto", "")[:100_000]
+        if archivo and archivo.size > 1024 * 1024:
+            messages.error(request, "El archivo no puede pesar más de 1 MB.")
+        elif supera_limite(f"importar:{request.user.pk}", 10, 3600):
+            messages.error(request, "Has importado muchas veces seguidas. Prueba dentro de una hora.")
+        elif archivo or texto.strip():
+            filas = lector.leer_estante(lector.texto_de(archivo) if archivo else texto)[:1000]
+            halladas, perdidas = lector.casar_estante(filas, Novela.objects.visibles(request.user))
+            _guardar_importadas(request.user, halladas)
+            for titulo in perdidas[:20]:
+                anotar_busqueda(request, titulo)
+            datos = {"hechas": len(halladas), "perdidas": perdidas}
+        else:
+            messages.error(request, "Pega tu lista o elige un archivo.")
+    return render(request, "cuentas/importar.html", datos)
+
+
+def _guardar_importadas(usuario, halladas):
+    nombres = {nombre.lower(): clave for clave, nombre in Entrada.Estado.choices}
+    actuales = {e.novela_id: e for e in usuario.entradas.all()}
+    for novela, capitulo, f in halladas:
+        e = actuales.get(novela.pk)
+        if e and capitulo <= e.capitulo:
+            continue
+        if not e:
+            nota = f.get("nota", "")
+            e = Entrada(usuario=usuario, novela=novela,
+                        estado=nombres.get(f.get("estado", "").lower(), "leyendo"),
+                        nota=int(nota) if nota in ("1", "2", "3", "4", "5") else None,
+                        etiquetas=f.get("etiquetas", "").removeprefix("'")[:200],
+                        apuntes=f.get("apuntes", "").removeprefix("'")[:1000])
+        else:
+            Historial.objects.create(usuario=usuario, novela=novela, desde=e.capitulo, hasta=capitulo)
+        e.capitulo = capitulo
+        e.save()

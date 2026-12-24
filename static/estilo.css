@@ -179,3 +179,5 @@ input[type=checkbox]{width:1.35rem;height:1.35rem;flex:none}input[type=file]{pad
 .revision{list-style:none;padding:0;margin:0}.revision li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1rem;align-items:center;padding:.7rem 0;border-bottom:1px solid var(--raya);overflow-wrap:anywhere}
 .por-revisar{display:grid;grid-template-columns:90px minmax(0,1fr);gap:1.2rem;padding:1rem 0;border-bottom:1px solid var(--raya)}.por-revisar .acciones{margin-top:.6rem}
 .dos-iguales{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:0 3rem}.tabla tbody th{border-bottom:1px solid var(--raya);font-weight:600;white-space:nowrap}
+.bienvenida{font-size:1.1rem;max-width:62ch;margin:0 0 1.6rem;text-wrap:pretty}
+.avisos li>div{min-width:0;overflow-wrap:anywhere}.avisos .enlace{white-space:nowrap}

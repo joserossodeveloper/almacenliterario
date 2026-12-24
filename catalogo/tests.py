@@ -1,9 +1,11 @@
+import io
 import json
 from datetime import timedelta
 from unittest import mock
 
 from django.core import mail
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -69,7 +71,8 @@ class Paginas(TestCase):
         self.client.post(reverse("estante_guardar", args=[slug]), {"capitulo": "3", "nota": "4"})
         extra = [reverse(r) for r in ("mi_estante", "ajustes", "password_change", "lista_nueva",
                                       "proponer_novela", "proponer_grupo", "historial",
-                                      "exportar", "notificaciones", "siguiendo", "filtros", "panel")]
+                                      "exportar", "notificaciones", "siguiendo", "filtros", "panel",
+                                      "importar", "importar_novelas", "plantilla_novelas")]
         extra += [reverse(r, args=[slug]) for r in ("resena_editar", "proponer_capitulo")]
         extra += [reverse("mi_estante") + "?estado=todo&orden=nota", "/?mias=1"]
         extra += [reverse(f"admin:{a}_changelist") for a in (
@@ -253,9 +256,7 @@ class Envios(Base):
         self.assertEqual(len(self.client.get("/").context["pagina"]), 4)
 
     def test_portada_se_reduce(self):
-        import io
         import tempfile
-        from django.core.files.uploadedfile import SimpleUploadedFile
         from PIL import Image
         b = io.BytesIO()
         Image.new("RGB", (1600, 2400), "red").save(b, "JPEG")
@@ -553,3 +554,81 @@ class Panel(Base):
         self.assertNotIn("<script>alert(1)", html)
         d = json.loads(html.split('ld+json">')[1].split("</script>")[0])
         self.assertEqual((d["name"], d["description"]), ("Corazón de sal", self.n.sinopsis))
+
+
+class Importar(Base):
+    def test_lista_pegada(self):
+        self.n.otros_titulos = "Heart of Salt"
+        self.n.save()
+        Novela.objects.create(titulo="Nivel 99", sinopsis="x")
+        self.client.force_login(self.ana)
+        r = self.client.post("/cuenta/estante/importar/", {
+            "texto": "heart of salt, 2\nNivel 99\nNo existe, la verdad - cap 7\n\n"},
+            headers={"user-agent": "Firefox"})
+        self.assertEqual((r.context["hechas"], r.context["perdidas"]), (2, ["No existe, la verdad"]))
+        self.assertEqual({e.novela.titulo: e.capitulo for e in self.ana.entradas.all()},
+                         {"Corazón de sal": 2, "Nivel 99": 0})
+        self.assertEqual(BusquedaFallida.objects.get().texto, "no existe, la verdad")
+        self.client.post("/cuenta/estante/importar/", {"texto": "Corazón de sal 1"})
+        self.assertEqual(self.ana.entradas.get(novela=self.n).capitulo, 2)
+
+    def test_ida_y_vuelta(self):
+        Entrada.objects.create(usuario=self.ana, novela=self.n, capitulo="2.5", nota=4, estado="pausa",
+                               etiquetas="té", apuntes="=ojo,\nseguir")
+        self.client.force_login(self.ana)
+        datos = self.client.get("/cuenta/estante/exportar/").content
+        self.client.force_login(self.beto)
+        self.client.post("/cuenta/estante/importar/", {"archivo": SimpleUploadedFile("a.csv", datos)})
+        e = self.beto.entradas.get()
+        self.assertEqual((float(e.capitulo), e.nota, e.estado, e.etiquetas, e.apuntes),
+                         (2.5, 4, "pausa", "té", "=ojo,\nseguir"))
+
+    def test_novelas(self):
+        self.client.force_login(self.jefa)
+        plantilla = self.client.get("/panel/importar/plantilla.csv").content.decode("utf-8-sig")
+        filas = (plantilla + "Mala,,Uno,Texto,,,,,,,,Inventado,\n" + "Sin sinopsis,,Uno,,,,,,,,,Horror,\n"
+                 + "Corazón de sal,,Uno,Texto,,,,,,,,Horror,\n")
+        subir = lambda b: self.client.post("/panel/importar/", {"archivo": SimpleUploadedFile("n.csv", b)})
+        r = subir(filas.encode())
+        self.assertEqual((r.context["creadas"], [e[0] for e in r.context["errores"]]), (1, [3, 4, 5]))
+        n = Novela.objects.get(titulo="Título de ejemplo")
+        self.assertEqual((n.origen, n.tipo, n.anio, n.lista_otros_titulos, n.generos.count()),
+                         ("zh", "web", 2021, ["Example Title", "Otro nombre"], 2))
+        excel = "titulo;autores;sinopsis;generos\nÑandú;José;Corre.;Acción\n".encode("cp1252")
+        self.assertEqual(subir(excel).context["creadas"], 1)
+        self.client.force_login(self.ana)
+        self.assertEqual(subir(excel).status_code, 403)
+
+    def test_portada_gigante(self):
+        from PIL import Image
+        b = io.BytesIO()
+        Image.new("1", (9000, 9000)).save(b, "PNG")
+        self.client.force_login(self.ana)
+        r = self.client.post(reverse("proponer_novela"), {
+            "titulo": "G", "portada": SimpleUploadedFile("g.png", b.getvalue(), "image/png")})
+        self.assertContains(r, "demasiados píxeles")
+
+
+@override_settings(VERIFICAR_CORREO=True)
+class Correo(Base):
+    def test_confirmar(self):
+        self.client.post("/cuenta/registro/", {
+            "username": "nuevo", "email": "n@example.com", "password1": "Zanahoria-77", "password2": "Zanahoria-77"})
+        enlace = next(l for l in mail.outbox[0].body.splitlines() if l.startswith("http"))
+        ruta = enlace.replace("http://localhost:8000", "")
+        self.assertRedirects(self.client.get("/listas/nueva/"), "/cuenta/ajustes/")
+        self.assertEqual(self.estante(capitulo="1").status_code, 302)  # el estante sí funciona
+        self.client.get(ruta[:-3] + "xx/")
+        self.assertEqual(self.client.get("/listas/nueva/").status_code, 302)
+        self.client.get(ruta)
+        self.assertEqual(self.client.get("/listas/nueva/").status_code, 200)
+        self.client.post("/cuenta/ajustes/", {"email": "otro@example.com"})
+        self.assertEqual(len(mail.outbox), 2)
+        self.client.get(ruta)  # el enlace del correo anterior ya no vale
+        self.assertFalse(Usuario.objects.get(username="nuevo").correo_verificado)
+
+    def test_correo_caido_no_impide_registrarse(self):
+        with mock.patch("cuentas.correo.send_mail", side_effect=OSError), self.assertLogs("cuentas.correo"):
+            self.client.post("/cuenta/registro/", {"username": "nuevo", "email": "n@example.com",
+                                                   "password1": "Zanahoria-77", "password2": "Zanahoria-77"})
+        self.assertTrue(Usuario.objects.filter(username="nuevo").exists())

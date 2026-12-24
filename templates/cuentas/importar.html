@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block titulo %}Importar mi lista · {{ NOMBRE_SITIO }}{% endblock %}{% block cabecera_anuncio %}{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>Importar mi lista</h1>
+<p>¿Llevas la cuenta en otro sitio o en unas notas? Pega una novela por línea, con el capítulo por el que vas. Vale el título en español o el original.</p>
+{% if hechas is not None %}<p class="aviso" role="status">En tu estante: {{ hechas }}.{% if perdidas %} Sin encontrar: {{ perdidas|length }}.{% endif %} <a href="{% url 'mi_estante' %}">Ver mi estante</a></p>
+{% if perdidas %}<p>Estas todavía no están en el almacén. Ya quedan apuntadas para el equipo, y también puedes <a href="{% url 'proponer_novela' %}">añadirlas tú</a>:</p><ul class="simple">{% for t in perdidas|slice:":100" %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}{% endif %}
+<form method="post" enctype="multipart/form-data" class="formulario">{% csrf_token %}
+<div class="campo"><label for="texto">Mi lista</label><textarea id="texto" name="texto" rows="9" maxlength="100000" placeholder="Té con el demonio del valle, 42&#10;Rain Automaton c17"></textarea></div>
+<div class="campo"><label for="archivo">O un archivo <small>(el CSV exportado de aquí, o un .txt)</small></label><input type="file" id="archivo" name="archivo" accept=".csv,.txt,text/csv,text/plain"></div>
+<p class="ayuda">Si una novela ya está en tu estante, solo se actualiza cuando el capítulo nuevo es mayor.</p>
+<div class="acciones"><button class="boton">Importar</button><a href="{% url 'mi_estante' %}">Cancelar</a></div></form></div>{% endblock %}

@@ -34,6 +34,10 @@ def slug_libre(modelo, texto, pk=None):
 def peso_portada(archivo):
     if archivo.size > 3 * 1024 * 1024:
         raise ValidationError("La portada no puede pesar más de 3 MB.")
+    # Un archivo pequeño puede ocupar gigas al abrirlo: se mira el tamaño antes de decodificar.
+    imagen = getattr(archivo, "image", None) or getattr(getattr(archivo, "file", None), "image", None)
+    if imagen and imagen.width * imagen.height > 30_000_000:
+        raise ValidationError("La portada tiene demasiados píxeles. Redúcela a unos 1000 × 1500.")
 
 
 def reducir_portada(archivo):

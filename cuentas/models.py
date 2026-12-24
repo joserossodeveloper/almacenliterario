@@ -7,6 +7,7 @@ from django.urls import reverse
 
 class Usuario(AbstractUser):
     email = models.EmailField("correo", unique=True)
+    correo_verificado = models.BooleanField("correo confirmado", default=False)
     presentacion = models.TextField("sobre ti", blank=True, max_length=600)
     estante_publico = models.BooleanField("mi estante es público", default=True)
     ver_adulto = models.BooleanField("mostrar novelas para adultos (soy mayor de 18)", default=False)

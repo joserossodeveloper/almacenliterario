@@ -128,6 +128,8 @@ EMAIL_BACKEND = (
     if EMAIL_HOST
     else "django.core.mail.backends.console.EmailBackend"
 )
+VERIFICAR_CORREO = bool(EMAIL_HOST)  # sin correo no se puede pedir confirmación
+EMAIL_TIMEOUT = 10
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", 587))
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
@@ -149,6 +151,7 @@ CABECERA_IP = os.environ.get("CABECERA_IP", "")  # p. ej. HTTP_CF_CONNECTING_IP
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_SSL_REDIRECT = si("SSL_REDIRECT", True)
+    SECURE_REDIRECT_EXEMPT = [r"^salud/$"]  # la consulta Docker por dentro, sin HTTPS
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = int(os.environ.get("HSTS_SEGUNDOS", 3600))

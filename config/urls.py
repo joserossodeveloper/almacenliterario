@@ -6,7 +6,7 @@ from django.urls import include, path
 
 from anuncios.views import ads_txt
 from catalogo.sitemaps import MAPAS
-from catalogo.views import robots
+from catalogo.views import robots, salud
 
 admin.site.site_header = "almacenliterario · trastienda"
 admin.site.site_title = "Trastienda"
@@ -16,6 +16,7 @@ urlpatterns = [
     path("trastienda/", admin.site.urls),
     path("cuenta/", include("cuentas.urls")),
     path("sitemap.xml", sitemap, {"sitemaps": MAPAS}, name="sitemap"),
+    path("salud/", salud),
     path("robots.txt", robots, name="robots"),
     path("ads.txt", ads_txt, name="ads_txt"),
     path("", include("catalogo.urls")),

@@ -1,18 +1,20 @@
 """Panel del equipo: revisar envíos con un toque y ver cómo va el sitio."""
+import csv
 from datetime import timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db.models import Sum
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from cuentas.models import Entrada, Usuario
 
-from .models import Aviso, BusquedaFallida, Grupo, Lanzamiento, Novela, Resena, Visita
+from . import importar
+from .models import Aviso, BusquedaFallida, Genero, Grupo, Lanzamiento, Novela, Resena, Visita
 
 MODELOS = {"novela": Novela, "grupo": Grupo, "capitulo": Lanzamiento, "aviso": Aviso}
 
@@ -93,3 +95,24 @@ def leer_feed(request, pk):
         messages.error(request, f"{g}: no se pudo leer el feed.")
     Grupo.objects.filter(pk=pk).update(feed_leido=timezone.now(), feed_estado=estado[:500])
     return redirect("panel")
+
+
+@equipo
+def importar_novelas(request):
+    datos = {"generos": Genero.objects.values_list("nombre", flat=True)}
+    archivo = request.FILES.get("archivo")
+    if request.method == "POST" and archivo:
+        if archivo.size > 3 * 1024 * 1024:
+            messages.error(request, "El archivo no puede pesar más de 3 MB.")
+        else:
+            datos["creadas"], datos["errores"] = importar.importar_novelas(
+                importar.texto_de(archivo), request.user)
+    return render(request, "catalogo/importar.html", datos)
+
+
+@equipo
+def plantilla_novelas(request):
+    r = HttpResponse("\ufeff", content_type="text/csv; charset=utf-8")
+    r["Content-Disposition"] = 'attachment; filename="plantilla-novelas.csv"'
+    csv.writer(r).writerows([importar.COLUMNAS, importar.EJEMPLO])
+    return r

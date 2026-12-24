@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% load almacen anuncios %}
 {% block contenido %}
+{% if not user.is_authenticated and pagina.number == 1 %}<p class="bienvenida">Aquí ves qué novelas tienen capítulo nuevo en español y quién las traduce. <a href="{% url 'registro' %}">Crea una cuenta gratis</a> para llevar la cuenta de por dónde vas.</p>{% endif %}
 <div class="dos">
 <div>
   <div class="titular"><h1>Capítulos recién llegados</h1>

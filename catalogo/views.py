@@ -16,6 +16,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_POST
 
+from cuentas.correo import con_correo
 from cuentas.models import Entrada, Historial, Seguimiento
 
 from . import servicios
@@ -395,6 +396,7 @@ def seguir_leyendo(request, slug):
 # ---------- reseñas ----------
 
 @login_required
+@con_correo
 def resena_editar(request, slug):
     n = publicada_o_404(slug)
     actual = Resena.objects.filter(novela=n, usuario=request.user).first()
@@ -478,6 +480,7 @@ def lista(request, slug):
 
 
 @login_required
+@con_correo
 def lista_editar(request, slug=None):
     actual = get_object_or_404(Lista, slug=slug, usuario=request.user) if slug else None
     if actual and request.method == "POST" and request.POST.get("borrar"):
@@ -540,6 +543,7 @@ def _enviar(request, form, titulo, texto, boton, volver_a, al_publicar=None):
 
 
 @login_required
+@con_correo
 def proponer_novela(request):
     return _enviar(
         request, NovelaForm(request.POST or None, request.FILES or None), "Añadir una novela",
@@ -547,12 +551,14 @@ def proponer_novela(request):
 
 
 @login_required
+@con_correo
 def proponer_grupo(request):
     return _enviar(request, GrupoForm(request.POST or None), "Añadir un grupo de traducción",
                    "", "Enviar grupo", "/grupos/")
 
 
 @login_required
+@con_correo
 def proponer_capitulo(request, slug):
     n = publicada_o_404(slug)
     return _enviar(
@@ -590,6 +596,11 @@ def manifiesto(request):
         "icons": [{"src": static(f"icono-{t}.png"), "sizes": f"{t}x{t}", "type": "image/png",
                    "purpose": "any maskable"} for t in (192, 512)],
     }, content_type="application/manifest+json")
+
+
+def salud(request):
+    Genero.objects.exists()  # falla si la base de datos no responde
+    return HttpResponse("ok", content_type="text/plain")
 
 
 def robots(request):

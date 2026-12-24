@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block titulo %}Importar novelas · {{ NOMBRE_SITIO }}{% endblock %}{% block cabecera_anuncio %}{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>Importar novelas</h1>
+<p>Rellena la plantilla en Excel o Google Sheets, una novela por fila, y súbela como CSV. Las portadas se añaden después, en cada ficha.</p>
+<p><a class="boton claro" href="{% url 'plantilla_novelas' %}">Descargar plantilla</a></p>
+{% if creadas is not None %}<p class="aviso" role="status">Novelas creadas: {{ creadas }}. Filas con problemas: {{ errores|length }}.</p>{% endif %}
+{% if errores %}<div class="desliza" tabindex="0" role="group" aria-label="Filas con problemas"><table class="tabla"><thead><tr><th>Fila</th><th>Novela</th><th>Problema</th></tr></thead><tbody>{% for i, n, e in errores %}<tr><td>{{ i }}</td><td>{{ n|truncatechars:50 }}</td><td>{{ e }}</td></tr>{% endfor %}</tbody></table></div><p class="ayuda">Corrige esas filas y vuelve a subir el archivo: las que ya se crearon no se duplican.</p>{% endif %}
+<form method="post" enctype="multipart/form-data" class="formulario">{% csrf_token %}<div class="campo"><label for="archivo">Archivo CSV</label><input type="file" id="archivo" name="archivo" accept=".csv,text/csv" required></div>
+<div class="acciones"><button class="boton">Importar</button><a href="{% url 'panel' %}">Volver al panel</a></div></form>
+<h2>Géneros que puedes usar</h2><p class="suave">{{ generos|join:", " }}</p></div>{% endblock %}

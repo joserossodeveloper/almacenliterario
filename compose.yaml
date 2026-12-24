@@ -8,6 +8,12 @@ services:
     volumes: [datos:/datos]
     depends_on:
       db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/salud/', headers={'Host': os.environ['DOMINIO']}), timeout=5)"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 60s
     restart: unless-stopped
   tareas:  # trae capítulos de los feeds cada media hora
     build: .
@@ -16,7 +22,16 @@ services:
       DATABASE_URL: postgres://almacen:${POSTGRES_PASSWORD}@db/almacen
     command: sh -c "while true; do sleep 60; python manage.py traer_capitulos; python manage.py clearsessions; sleep 1740; done"
     depends_on:
-      db: {condition: service_healthy}
+      web: {condition: service_healthy}
+    restart: unless-stopped
+  copias:  # una copia al día en ./copias; se guardan las 14 últimas
+    image: postgres:17
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["datos:/datos:ro", "./copias:/copias", "./copia.sh:/copia.sh:ro"]
+    command: bash -c "while true; do bash /copia.sh || echo 'LA COPIA HA FALLADO'; sleep 86400; done"
+    depends_on:
+      web: {condition: service_healthy}
     restart: unless-stopped
   db:
     image: postgres:17
