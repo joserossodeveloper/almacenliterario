@@ -1,16 +1,20 @@
+import csv
+
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, PasswordResetView
-from django.db.models import Count
-from django.http import Http404
+from django.db.models import Count, F, Q
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.http import require_POST
 
-from catalogo.models import Novela
-from catalogo.servicios import supera_limite
-from catalogo.views import ip, paginar
+from catalogo.models import Genero, Novela
+from catalogo.servicios import buscar, recalcular_lectores, supera_limite
+from catalogo.views import ip, paginar, volver
 
-from .forms import AjustesForm, BorrarCuentaForm, RegistroForm
+from .forms import AjustesForm, ApuntesForm, BorrarCuentaForm, FiltrosForm, RegistroForm
 from .models import Entrada, Usuario
 
 
@@ -58,16 +62,42 @@ def registro(request):
 
 ORDENES = {
     "actualizado": ("Tocadas hace poco", ["-actualizado"]),
-    "novedades": ("Con capítulos nuevos", ["-novela__ultima_fecha"]),
+    "novedades": ("Capítulo más reciente", [F("novela__ultima_fecha").desc(nulls_last=True)]),
+    "faltan": ("Más por leer", [F("faltan").desc(nulls_last=True), "novela__titulo"]),
     "titulo": ("Título", ["novela__titulo"]),
-    "nota": ("Mi nota", ["-nota", "novela__titulo"]),
+    "nota": ("Mi nota", [F("nota").desc(nulls_last=True), "novela__titulo"]),
 }
+
+
+def _buscar_en_estante(request, entradas):
+    q, genero = request.GET.get("q", "").strip(), request.GET.get("genero", "")
+    etiqueta = request.GET.get("etiqueta", "").strip()
+    propias = sorted({e for x in request.user.entradas.exclude(etiquetas="") for e in x.lista_etiquetas},
+                     key=str.lower)
+    if q:
+        entradas = entradas.filter(
+            Q(novela__in=buscar(Novela.objects.all(), q)) | Q(apuntes__icontains=q))
+    if genero:
+        entradas = entradas.filter(novela__generos__slug=genero)
+    if etiqueta:
+        # Coincidencia exacta: «té» no debe traer «té verde».
+        entradas = entradas.filter(pk__in=[
+            e.pk for e in request.user.entradas.filter(etiquetas__icontains=etiqueta)
+            if etiqueta in e.lista_etiquetas])
+    return entradas, {
+        "q": q, "genero": genero, "etiqueta": etiqueta, "mis_etiquetas": propias,
+        "generos": Genero.objects.filter(novelas__entradas__usuario=request.user).distinct(),
+        "buscando": bool(q or genero or etiqueta), "estados": Entrada.Estado.choices,
+    }
 
 
 def _estante(request, dueno, plantilla, visibles_para):
     entradas = dueno.entradas.filter(
         novela__in=Novela.objects.visibles(visibles_para)
-    ).select_related("novela")
+    ).select_related("novela").annotate(faltan=F("novela__ultimo_capitulo") - F("capitulo"))
+    extra = {}
+    if dueno == request.user:
+        entradas, extra = _buscar_en_estante(request, entradas)
     cuenta = dict(entradas.order_by().values_list("estado").annotate(Count("id")))
     estado = request.GET.get("estado", "leyendo")
     if estado not in Entrada.Estado.values:
@@ -76,7 +106,7 @@ def _estante(request, dueno, plantilla, visibles_para):
     if estado != "todo":
         entradas = entradas.filter(estado=estado)
     return render(request, plantilla, {
-        "dueno": dueno, "pagina": paginar(request, entradas.order_by(*ORDENES[orden][1]), 40),
+        **extra, "dueno": dueno, "pagina": paginar(request, entradas.order_by(*ORDENES[orden][1]), 40),
         "estado": estado, "orden": orden, "ordenes": [(k, v[0]) for k, v in ORDENES.items()],
         "pestanas": [(k, n, cuenta.get(k, 0)) for k, n in Entrada.Estado.choices]
         + [("todo", "Todo", sum(cuenta.values()))],
@@ -113,7 +143,6 @@ def borrar_cuenta(request):
         raise Http404  # evita quedarse sin administrador por accidente
     form = BorrarCuentaForm(request.POST or None, usuario=request.user)
     if request.method == "POST" and form.is_valid():
-        from catalogo.servicios import recalcular_lectores
         usuario = request.user
         novelas = list(usuario.entradas.values_list("novela_id", flat=True))
         logout(request)
@@ -126,3 +155,91 @@ def borrar_cuenta(request):
         "form": form, "titulo": "Borrar mi cuenta", "boton": "Borrar para siempre",
         "volver_a": "/cuenta/ajustes/", "peligro": True,
         "texto": "Se borran tu estante, tus notas, tus reseñas y tus listas. No se puede deshacer."})
+
+
+@login_required
+@require_POST
+def estante_lote(request):
+    """Mueve o quita varias novelas a la vez."""
+    elegidas = request.user.entradas.filter(
+        pk__in=[p for p in request.POST.getlist("e") if p.isdigit()])
+    accion, n = request.POST.get("accion"), elegidas.count()
+    if not n:
+        messages.error(request, "Marca al menos una novela.")
+    elif accion == "quitar":
+        elegidas.delete()
+        messages.success(request, f"Quitadas de tu estante: {n}.")
+    elif accion in Entrada.Estado.values:
+        elegidas.update(estado=accion, actualizado=timezone.now())
+        messages.success(request, f"Movidas a «{Entrada.Estado(accion).label}»: {n}.")
+    else:
+        messages.error(request, "Elige qué hacer con las marcadas.")
+    return volver(request, "mi_estante")
+
+
+@login_required
+def apuntes(request, pk):
+    entrada = get_object_or_404(Entrada.objects.select_related("novela"), pk=pk, usuario=request.user)
+    form = ApuntesForm(request.POST or None, instance=entrada)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Apuntes guardados.")
+        return redirect(entrada.novela)
+    return render(request, "catalogo/formulario.html", {
+        "form": form, "titulo": f"Mis apuntes de {entrada.novela}", "boton": "Guardar apuntes",
+        "volver_a": entrada.novela})
+
+
+@login_required
+def historial(request):
+    qs = request.user.historial.select_related("novela")
+    return render(request, "cuentas/historial.html", {"pagina": paginar(request, qs, 50)})
+
+
+@login_required
+def exportar(request):
+    respuesta = HttpResponse(content_type="text/csv; charset=utf-8")
+    respuesta["Content-Disposition"] = 'attachment; filename="mi-estante.csv"'
+    respuesta.write("\ufeff")  # para que Excel reconozca los acentos
+    salida = csv.writer(respuesta)
+    salida.writerow(["Novela", "Estado", "Capítulo", "Último capítulo", "Nota", "Etiquetas",
+                     "Apuntes", "Enlace"])
+
+    def seguro(texto):  # Excel ejecutaría como fórmula un texto que empiece así
+        return f"'{texto}" if texto[:1] in ("=", "+", "-", "@", "\t", "\r") else texto
+
+    for e in request.user.entradas.select_related("novela").order_by("estado", "novela__titulo"):
+        salida.writerow([
+            seguro(e.novela.titulo), e.get_estado_display(), e.capitulo, e.novela.ultimo_capitulo,
+            e.nota, seguro(e.etiquetas), seguro(e.apuntes),
+            request.build_absolute_uri(e.novela.get_absolute_url())])
+    return respuesta
+
+
+@login_required
+def notificaciones(request):
+    pagina = paginar(request, request.user.notificaciones.all(), 40)
+    pagina.object_list = list(pagina.object_list)  # se leen antes de marcarlas
+    request.user.notificaciones.filter(
+        pk__in=[n.pk for n in pagina.object_list], leida=False).update(leida=True)
+    return render(request, "cuentas/notificaciones.html", {"pagina": pagina})
+
+
+@login_required
+def siguiendo(request):
+    todos = request.user.seguimientos.select_related("grupo", "persona")
+    return render(request, "cuentas/siguiendo.html", {
+        "grupos": [s.grupo for s in todos if s.grupo],
+        "autores": [s.persona for s in todos if s.persona]})
+
+
+@login_required
+def filtros(request):
+    form = FiltrosForm(request.POST if request.method == "POST" else None, instance=request.user)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Filtros guardados.")
+        return redirect("inicio")
+    return render(request, "catalogo/formulario.html", {
+        "form": form, "titulo": "Filtrar mis novedades", "boton": "Guardar filtros", "volver_a": "/",
+        "texto": "Lo que marques deja de salir en Novedades. En Explorar seguirás encontrándolo todo."})

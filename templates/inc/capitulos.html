@@ -1,7 +1,9 @@
 {% load almacen %}{% regroup pagina by fecha|dia as dias %}
 {% for d in dias %}<section class="dia"><h2>{{ d.grouper }}</h2>
-<ul class="recibos">{% for l in d.list %}<li>
+<ul class="recibos">{% for l in d.list %}<li{% if con_acciones %} class="con-boton{% if l.mi_capitulo is not None %}{% if l.capitulo <= l.mi_capitulo %} leido{% else %} pendiente{% endif %}{% endif %}"{% endif %}>
 <a class="nombre" href="{{ l.novela.get_absolute_url }}">{{ l.novela }}</a>
 <a class="talon" href="{% url 'ir' l.pk %}" target="_blank" rel="nofollow noopener">{{ l.codigo }}</a>
 <span class="quien">{% if l.grupo and l.grupo.revision == "publicado" %}<a href="{{ l.grupo.get_absolute_url }}">{{ l.grupo }}</a>{% else %}Sin grupo{% endif %}</span>
+{% if con_acciones %}{% if l.mi_capitulo is not None and l.capitulo <= l.mi_capitulo %}<span class="accion hecho" title="Leído"><svg viewBox="0 0 24 24" width="18" height="18" role="img" aria-label="Leído"><path fill="none" stroke="currentColor" stroke-width="2.500" d="m5 13 4.500 4.500L19 7"/></svg></span>
+{% else %}<form class="accion" method="post" action="{% url 'estante_guardar' l.novela.slug %}">{% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}">{% if l.mi_capitulo is None %}<input type="hidden" name="estado" value="pendiente"><button title="Poner en mi estante" aria-label="Poner {{ l.novela }} en mi estante"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.500" d="M12 5v14M5 12h14"/></svg></button>{% else %}<input type="hidden" name="capitulo" value="{{ l.capitulo|crudo }}"><button title="Marcar como leído" aria-label="Marcar leído {{ l.novela }} {{ l.codigo }}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.500" d="m5 13 4.500 4.500L19 7"/></svg></button>{% endif %}</form>{% endif %}{% endif %}
 </li>{% endfor %}</ul></section>{% endfor %}

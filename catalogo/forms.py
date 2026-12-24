@@ -8,7 +8,7 @@ from .models import (
     Resena, normalizar,
 )
 
-from .servicios import recalcular_lanzamientos
+from .servicios import avisar_grupo, recalcular_lanzamientos
 
 
 class Trampa(forms.Form):
@@ -146,6 +146,7 @@ class LanzamientoForm(Trampa, forms.ModelForm):
                         en_novedades=n == hasta)
             for n in range(int(base.capitulo), hasta + 1) if n not in ya])
         recalcular_lanzamientos(base.novela_id)  # bulk_create no avisa a las señales
+        avisar_grupo(base)
         return base
 
 
@@ -198,7 +199,7 @@ class ExplorarForm(forms.Form):
         "lectores": ("Más lectores", ["-lectores", "titulo"]),
         "nota": ("Mejor nota", ["-nota_media", "-notas", "titulo"]),
         "reciente": ("Actualizadas hace poco", ["-ultima_fecha", "titulo"]),
-        "nuevas": ("Recién añadidas", ["-creado", "titulo"]),
+        "nuevas": ("Recién añadidas", ["-publicada_en", "titulo"]),
         "capitulos": ("Más capítulos", ["-num_lanzamientos", "titulo"]),
         "titulo": ("Título, de la A a la Z", ["titulo"]),
     }

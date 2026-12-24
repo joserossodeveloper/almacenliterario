@@ -78,3 +78,15 @@
   const nav = document.querySelector(".pasillos"), a = nav?.querySelector("[aria-current]");
   if (a) nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
 }
+
+// Marcar todas las novelas de la página del estante.
+{
+  const todas = document.querySelector("[data-marcar-todas]");
+  if (todas) {
+    todas.closest("label").hidden = false;
+    todas.addEventListener("change", () => document.querySelectorAll('input[form="lote"]').forEach((c) => { c.checked = todas.checked; }));
+    document.getElementById("lote").addEventListener("submit", (e) => {
+      if (e.target.accion.value === "quitar" && !confirm("¿Quitar las marcadas de tu estante? Se pierden su nota y sus apuntes.")) e.preventDefault();
+    });
+  }
+}

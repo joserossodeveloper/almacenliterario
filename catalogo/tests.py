@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from anuncios.models import Anuncio
-from cuentas.models import Entrada, Usuario
+from cuentas.models import Entrada, Historial, Notificacion, Usuario
 
 from .models import Aviso, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Novela, Persona, Resena
 
@@ -65,7 +65,8 @@ class Paginas(TestCase):
         slug = Novela.objects.first().slug
         self.client.post(reverse("estante_guardar", args=[slug]), {"capitulo": "3", "nota": "4"})
         extra = [reverse(r) for r in ("mi_estante", "ajustes", "password_change", "lista_nueva",
-                                      "proponer_novela", "proponer_grupo")]
+                                      "proponer_novela", "proponer_grupo", "historial",
+                                      "exportar", "notificaciones", "siguiendo", "filtros")]
         extra += [reverse(r, args=[slug]) for r in ("resena_editar", "proponer_capitulo")]
         extra += [reverse("mi_estante") + "?estado=todo&orden=nota", "/?mias=1"]
         extra += [reverse(f"admin:{a}_changelist") for a in (
@@ -349,3 +350,103 @@ class Publicidad(Base):
         self.beto.save()
         self.client.force_login(self.beto)
         self.assertEqual(self.client.get(reverse("admin:anuncios_anuncio_changelist")).status_code, 403)
+
+
+class Personalizar(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.ana)
+
+    def codigos(self):
+        return [l.codigo for l in self.client.get("/").context["pagina"]]
+
+    def test_filtros_de_novedades(self):
+        g = Genero.objects.get(slug="horror")
+        self.n.generos.add(g)
+        Lanzamiento.objects.create(novela=self.n, capitulo=9, url="https://example.com/9")  # sin grupo
+        self.assertEqual(len(self.codigos()), 4)
+        self.client.post("/cuenta/filtros/", {"ocultar_grupos": [self.grupo.pk]})
+        self.assertEqual(self.codigos(), ["c9"])
+        self.client.post("/cuenta/filtros/", {"ocultar_generos": [g.pk]})
+        self.assertEqual(self.codigos(), [])
+        self.client.post("/cuenta/filtros/", {"ocultar_origenes": ["zh"]})
+        self.assertEqual(self.codigos(), [])
+        self.client.post("/cuenta/filtros/", {})
+        self.assertEqual(len(self.codigos()), 4)
+        self.client.post(reverse("ocultar_novela", args=[self.n.slug]))
+        self.assertEqual(self.codigos(), [])
+        self.assertContains(self.client.get("/explorar/"), "Corazón de sal")
+
+    def test_ocultar_leidos_y_marcas(self):
+        self.estante(capitulo="2")
+        r = self.client.get("/")
+        self.assertContains(r, "con-boton leido", 2)
+        self.assertContains(r, "con-boton pendiente", 1)
+        self.client.post("/cuenta/filtros/", {"ocultar_leidos": "on"})
+        self.assertEqual(self.codigos(), ["c3"])
+
+    def test_seguir_grupo_avisa_una_vez(self):
+        vieja = Notificacion.objects.count()
+        self.client.post(reverse("seguir_grupo", args=[self.grupo.slug]))
+        self.caps[0].save()  # la novela ya la traducía antes de seguirlo
+        self.assertEqual(Notificacion.objects.count(), vieja)
+        otra = Novela.objects.create(titulo="Otra", sinopsis="x")
+        for c in (1, 2):
+            Lanzamiento.objects.create(novela=otra, grupo=self.grupo, capitulo=c, url="https://example.com/")
+        self.assertIn("Linterna empezó a traducir", self.ana.notificaciones.get().texto)
+        self.assertEqual(self.client.get("/").context["sin_leer"], 1)
+        self.assertContains(self.client.get("/cuenta/avisos/"), 'class="nuevo"')
+        self.assertEqual(self.client.get("/").context["sin_leer"], 0)
+
+    def test_seguir_autor_y_adultas(self):
+        p = Persona.objects.create(nombre="Bai")
+        self.client.post(reverse("seguir_autor", args=[p.slug]))
+        for adulta, total in ((True, 0), (False, 1)):
+            n = Novela.objects.create(titulo=f"N {adulta}", sinopsis="x", adulta=adulta)
+            n.autores.add(p)
+            n.save()
+            self.assertEqual(self.ana.notificaciones.count(), total)
+        self.client.post(reverse("seguir_autor", args=[p.slug]))
+        self.assertFalse(self.ana.seguimientos.exists())
+
+    def test_avisa_del_envio(self):
+        l = Lanzamiento.objects.create(novela=self.n, capitulo=8, url="https://example.com/",
+                                       revision="pendiente", enviado_por=self.ana)
+        self.assertFalse(self.ana.notificaciones.exists())
+        l.revision = "rechazado"
+        l.save()
+        l.save()
+        self.assertIn("no se ha aceptado", self.ana.notificaciones.get().texto)
+
+    def test_lote_solo_lo_propio(self):
+        self.estante(capitulo="1", nota="4")
+        ajena = Entrada.objects.create(usuario=self.beto, novela=self.n)
+        mia = self.ana.entradas.get()
+        url = reverse("estante_lote")
+        self.client.post(url, {"e": [mia.pk, ajena.pk, "x"], "accion": "terminada"})
+        ajena.refresh_from_db(), mia.refresh_from_db()
+        self.assertEqual((mia.estado, ajena.estado), ("terminada", "leyendo"))
+        self.client.post(url, {"e": [mia.pk, ajena.pk], "accion": "quitar"})
+        self.assertEqual(list(Entrada.objects.all()), [ajena])
+        self.n.refresh_from_db()
+        self.assertEqual((self.n.lectores, self.n.notas), (1, 0))
+
+    def test_apuntes_privados_buscar_y_exportar(self):
+        self.estante(capitulo="1")
+        e = self.ana.entradas.get()
+        url = reverse("apuntes", args=[e.pk])
+        self.client.post(url, {"etiquetas": "té verde, favorita", "apuntes": "=secreto()"})
+        t = "/cuenta/estante/?estado=todo&"
+        for q, hay in (("q=corazon", 1), ("q=secreto", 1), ("etiqueta=favorita", 1), ("etiqueta=té", 0), ("genero=horror", 0)):
+            self.assertEqual(len(self.client.get(t + q).context["pagina"]), hay, q)
+        self.assertIn("'=secreto()", self.client.get("/cuenta/estante/exportar/").content.decode())
+        self.client.force_login(self.beto)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        for pagina in (self.ana.get_absolute_url(), self.n.get_absolute_url()):
+            self.assertNotContains(self.client.get(pagina), "secreto")
+
+    def test_historial(self):
+        self.estante(capitulo="2")
+        self.estante(capitulo="2")
+        self.estante(capitulo="3")
+        self.assertEqual([(h.desde, h.hasta) for h in Historial.objects.all()], [(2, 3), (0, 2)])

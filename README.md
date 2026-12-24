@@ -52,6 +52,11 @@ Cuando HTTPS lleve unos días bien, sube `HSTS_SEGUNDOS` a `31536000`.
   y ficha. No salen en fichas para adultos, ni a quien tiene activado el contenido adulto o
   «sin anuncios».
 
+## Actualizar a una versión nueva
+
+Copia los archivos nuevos encima (tu `db.sqlite3`, `media/` y `.env` no se tocan) y arranca como
+siempre: la base de datos se pone al día sola.
+
 ## Antes de activar la publicidad
 
 - Si tienes visitas de Europa, activa en AdSense el mensaje de consentimiento (CMP certificada).

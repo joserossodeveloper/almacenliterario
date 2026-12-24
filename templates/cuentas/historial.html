@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% load almacen %}
+{% block titulo %}Historial de lectura · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>Historial de lectura</h1>
+{% regroup pagina by creado|dia as dias %}{% for d in dias %}<h2>{{ d.grouper }}</h2><ul class="simple">{% for h in d.list %}<li><a href="{{ h.novela.get_absolute_url }}">{{ h.novela }}</a> <span class="suave">c{{ h.desde|num }} → c{{ h.hasta|num }}</span></li>{% endfor %}</ul>{% empty %}<p class="vacio">Cuando cambies de capítulo en una novela, quedará apuntado aquí.</p>{% endfor %}{% include "inc/paginas.html" %}</div>{% endblock %}

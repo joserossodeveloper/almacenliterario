@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% load almacen %}
+{% block titulo %}Avisos · {{ NOMBRE_SITIO }}{% endblock %}
+{% block contenido %}<div class="estrecho"><h1>Avisos</h1>
+<ul class="avisos">{% for n in pagina %}<li{% if not n.leida %} class="nuevo"{% endif %}><a href="{{ n.url }}">{{ n.texto }}</a><small>{{ n.creado|dia }}</small></li>{% endfor %}</ul>{% if not pagina.object_list %}<p class="vacio">Sin avisos. Sigue a un grupo o a un autor y te contaremos cuándo empieza otra novela.</p><a class="boton" href="{% url 'grupos' %}">Ver grupos</a>{% endif %}{% include "inc/paginas.html" %}<p><a href="{% url 'siguiendo' %}">A quién sigo</a></p></div>{% endblock %}

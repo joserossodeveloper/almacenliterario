@@ -1,9 +1,10 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 
-from catalogo.forms import Trampa
+from catalogo.forms import Trampa, separar
+from catalogo.models import Genero, Grupo, Novela
 
-from .models import Usuario
+from .models import Entrada, Usuario
 
 
 class RegistroForm(Trampa, UserCreationForm):
@@ -42,3 +43,42 @@ class BorrarCuentaForm(forms.Form):
         if not self.usuario.check_password(self.cleaned_data["clave"]):
             raise forms.ValidationError("Esa no es tu contraseña.")
         return ""
+
+
+class FiltrosForm(forms.ModelForm):
+    ocultar_origenes = forms.MultipleChoiceField(
+        label="No mostrar novelas de", choices=Novela.Origen.choices, required=False,
+        widget=forms.CheckboxSelectMultiple)
+
+    class Meta:
+        model = Usuario
+        fields = ["ocultar_leidos", "ocultar_origenes", "ocultar_generos", "ocultar_grupos",
+                  "ocultar_novelas"]
+        labels = {"ocultar_generos": "No mostrar estos géneros",
+                  "ocultar_grupos": "No mostrar capítulos de estos grupos",
+                  "ocultar_novelas": "Novelas que ocultaste"}
+        help_texts = {"ocultar_novelas": "Desmarca una para volver a verla. "
+                      "Para ocultar otras, usa «No me interesa» en su ficha."}
+        widgets = {c: forms.CheckboxSelectMultiple
+                   for c in ("ocultar_generos", "ocultar_grupos", "ocultar_novelas")}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["ocultar_generos"].queryset = Genero.objects.all()
+        self.fields["ocultar_grupos"].queryset = Grupo.objects.filter(revision="publicado")
+        if Grupo.objects.count() > 60:
+            self.fields["ocultar_grupos"].widget = forms.SelectMultiple(
+                attrs={"size": 10}, choices=self.fields["ocultar_grupos"].choices)
+        self.fields["ocultar_novelas"].queryset = self.instance.ocultar_novelas.all()
+        if not self.fields["ocultar_novelas"].queryset.exists():
+            del self.fields["ocultar_novelas"]
+
+
+class ApuntesForm(forms.ModelForm):
+    class Meta:
+        model = Entrada
+        fields = ["etiquetas", "apuntes"]
+        widgets = {"apuntes": forms.Textarea(attrs={"rows": 5})}
+
+    def clean_etiquetas(self):
+        return ", ".join(separar(self.cleaned_data["etiquetas"], 10, 40))

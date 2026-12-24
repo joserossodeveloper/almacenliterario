@@ -3,7 +3,7 @@
 <div class="dos">
 <div>
   <div class="titular"><h1>Capítulos recién llegados</h1>
-  {% if user.is_authenticated %}<nav class="pestanas" aria-label="Filtrar"><a href="{% url 'inicio' %}"{% if not solo_mias %} aria-current="true"{% endif %}>Todos</a><a href="?mias=1"{% if solo_mias %} aria-current="true"{% endif %}>De mi estante</a></nav>{% endif %}</div>
+  {% if user.is_authenticated %}<nav class="pestanas" aria-label="Filtrar"><a href="{% url 'inicio' %}"{% if not solo_mias %} aria-current="true"{% endif %}>Todos</a><a href="?mias=1"{% if solo_mias %} aria-current="true"{% endif %}>De mi estante</a><a href="{% url 'filtros' %}">{% if con_filtros %}Filtros activos{% else %}Filtrar{% endif %}</a></nav>{% endif %}</div>
   {% include "inc/capitulos.html" %}
   {% if not pagina.object_list %}<div class="vacio"><p>{% if solo_mias %}Ninguna novela de tu estante tiene capítulos todavía.{% else %}Todavía no hay capítulos.{% endif %}</p><a class="boton" href="{% url 'explorar' %}">Explorar novelas</a></div>{% endif %}
   {% include "inc/paginas.html" %}

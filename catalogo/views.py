@@ -5,15 +5,16 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q
+from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q, Subquery
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from cuentas.models import Entrada
+from cuentas.models import Entrada, Historial, Seguimiento
 
 from . import servicios
 from .forms import (
@@ -75,12 +76,20 @@ def inicio(request):
         en_novedades=True).select_related("novela", "grupo")
     if solo_mias:
         qs = qs.filter(novela__in=request.user.entradas.exclude(estado="dejada").values("novela"))
-    base = Novela.objects.visibles(request.user)
+    base = servicios.sin_lo_oculto(Novela.objects.visibles(request.user), request.user)
+    if request.user.is_authenticated:
+        mia = Entrada.objects.filter(usuario=request.user, novela=OuterRef("novela"))
+        qs = qs.filter(novela__in=base).exclude(
+            grupo__in=request.user.ocultar_grupos.values("pk")
+        ).annotate(mi_capitulo=Subquery(mia.values("capitulo")[:1]))
+        if request.user.ocultar_leidos:
+            qs = qs.exclude(Exists(mia.filter(capitulo__gte=OuterRef("capitulo"))))
     return render(request, "catalogo/inicio.html", {
         "pagina": paginar(request, qs, 40),
-        "solo_mias": solo_mias,
+        "solo_mias": solo_mias, "con_acciones": request.user.is_authenticated,
+        "con_filtros": servicios.hay_filtros(request.user),
         "populares": servicios.con_popularidad(base, 7).order_by("-popularidad", "-lectores")[:8],
-        "nuevas": base.order_by("-creado")[:6],
+        "nuevas": base.order_by("-publicada_en")[:6],
     })
 
 
@@ -190,10 +199,45 @@ def etiqueta(request, slug):
                       titulo=f"Etiqueta: {e.nombre}")
 
 
+def _sigue(request, **que):
+    return request.user.is_authenticated and request.user.seguimientos.filter(**que).exists()
+
+
+@login_required
+@require_POST
+def seguir(request, slug, que):
+    """Empieza o deja de seguir a un grupo o a un autor."""
+    if que == "grupo":
+        obj = get_object_or_404(Grupo, slug=slug, revision="publicado")
+    else:
+        obj = get_object_or_404(Persona, slug=slug)
+    s, nuevo = Seguimiento.objects.get_or_create(usuario=request.user, **{que: obj})
+    if nuevo:
+        messages.success(request, f"Sigues a {obj}. Te avisaremos cuando empiece otra novela.")
+    else:
+        s.delete()
+        messages.success(request, f"Ya no sigues a {obj}.")
+    return volver(request, obj)
+
+
+@login_required
+@require_POST
+def ocultar_novela(request, slug):
+    n = publicada_o_404(slug)
+    if request.user.ocultar_novelas.filter(pk=n.pk).exists():
+        request.user.ocultar_novelas.remove(n)
+        messages.success(request, f"«{n}» vuelve a salir en tus novedades.")
+    else:
+        request.user.ocultar_novelas.add(n)
+        messages.success(request, f"«{n}» ya no saldrá en tus novedades.")
+    return volver(request, n)
+
+
 def persona(request, slug):
     p = get_object_or_404(Persona, slug=slug)
     qs = Novela.objects.visibles(request.user).filter(Q(autores=p) | Q(artistas=p)).distinct()
-    return _coleccion(request, qs, titulo=p.nombre, texto="Novelas que escribe o ilustra.")
+    return _coleccion(request, qs, titulo=p.nombre, texto="Novelas que escribe o ilustra.",
+                      seguir=reverse("seguir_autor", args=[p.slug]), siguiendo=_sigue(request, persona=p))
 
 
 # ---------- ficha ----------
@@ -242,6 +286,8 @@ def novela(request, slug):
         "listas": n.listas.filter(publica=True).select_related("usuario")[:5],
         "form_lista": EnListaForm(usuario=request.user) if request.user.is_authenticated else None,
         "sin_anuncios": n.adulta,
+        "oculta": request.user.is_authenticated
+        and request.user.ocultar_novelas.filter(pk=n.pk).exists(),
     })
 
 
@@ -281,6 +327,7 @@ def estante_guardar(request, slug):
         return volver(request, n)
     entrada = Entrada.objects.filter(usuario=request.user, novela=n).first() or Entrada(
         usuario=request.user, novela=n)
+    antes = entrada.capitulo
     if request.POST.get("estado") in Entrada.Estado.values:
         entrada.estado = request.POST["estado"]
     if "capitulo" in request.POST:
@@ -293,6 +340,9 @@ def estante_guardar(request, slug):
         nota = request.POST["nota"]
         entrada.nota = int(nota) if nota in ("1", "2", "3", "4", "5") else None
     entrada.save()
+    if entrada.capitulo != antes:
+        Historial.objects.create(
+            usuario=request.user, novela=n, desde=antes, hasta=entrada.capitulo)
     # La reseña muestra la misma nota: que no se contradigan.
     if entrada.nota:
         Resena.objects.filter(usuario=request.user, novela=n).update(nota=entrada.nota)
@@ -373,7 +423,7 @@ def grupo(request, slug):
     g = get_object_or_404(Grupo, slug=slug, revision="publicado")
     propios = Lanzamiento.objects.visibles(request.user).filter(grupo=g)
     return render(request, "catalogo/grupo.html", {
-        "grupo": g,
+        "grupo": g, "siguiendo": _sigue(request, grupo=g),
         "novelas": Novela.objects.visibles(request.user).filter(
             pk__in=propios.order_by().values("novela")).order_by("-ultima_fecha")[:60],
         "pagina": paginar(request, propios.select_related("novela", "grupo"), 30),

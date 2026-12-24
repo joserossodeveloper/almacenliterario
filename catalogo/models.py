@@ -191,6 +191,8 @@ class Novela(ConSlug, Moderado):
     generos = models.ManyToManyField(Genero, blank=True, related_name="novelas", verbose_name="géneros")
     etiquetas = models.ManyToManyField(Etiqueta, blank=True, related_name="novelas")
 
+    publicada_en = models.DateTimeField(editable=False, null=True, db_index=True)
+
     # Contadores calculados (ver servicios.py): evitan sumar todo en cada visita.
     busqueda = models.TextField(editable=False, default="")
     nota_media = models.FloatField(editable=False, default=0, db_index=True)
@@ -214,6 +216,8 @@ class Novela(ConSlug, Moderado):
         return reverse("novela", args=[self.slug])
 
     def save(self, *args, **kwargs):
+        if self.revision == self.Revision.PUBLICADO and not self.publicada_en:
+            self.publicada_en = timezone.now()
         if self.portada and not self.portada._committed:  # recién subida
             self.slug = self.slug or slug_libre(Novela, self.titulo, self.pk)
             self.portada.save(f"{self.slug[:80]}.webp", reducir_portada(self.portada), save=False)

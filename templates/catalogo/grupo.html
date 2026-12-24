@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% load almacen %}
 {% block titulo %}{{ grupo }} · {{ NOMBRE_SITIO }}{% endblock %}
 {% block contenido %}<h1>{{ grupo }}</h1>{% if grupo.descripcion %}<div class="entradilla">{{ grupo.descripcion|linebreaks }}</div>{% endif %}
-{% if grupo.web %}<p><a class="boton claro" href="{{ grupo.web }}" rel="nofollow noopener" target="_blank">Visitar su web</a></p>{% endif %}
+<div class="acciones">{% if user.is_authenticated %}<form method="post" action="{% url 'seguir_grupo' grupo.slug %}">{% csrf_token %}<button class="boton">{% if siguiendo %}Dejar de seguir{% else %}Seguir{% endif %}</button></form>{% endif %}{% if grupo.web %}<a class="boton claro" href="{{ grupo.web }}" rel="nofollow noopener" target="_blank">Visitar su web</a>{% endif %}</div>
 {% if novelas %}<h2>Traduce</h2><div class="hilera">{% for n in novelas %}<a href="{{ n.get_absolute_url }}">{% portada n %}<span>{{ n.titulo }}</span></a>{% endfor %}</div>{% endif %}
 {% include "inc/capitulos.html" %}{% include "inc/paginas.html" %}{% endblock %}

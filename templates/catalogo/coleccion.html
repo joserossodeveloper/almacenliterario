@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% load anuncios %}
 {% block titulo %}{{ titulo }} · {{ NOMBRE_SITIO }}{% endblock %}
 {% block contenido %}
-<h1>{{ titulo }}</h1>{% if texto %}<p class="entradilla">{{ texto }}</p>{% endif %}
+<h1>{{ titulo }}</h1>{% if seguir %}{% if user.is_authenticated %}<form method="post" action="{{ seguir }}">{% csrf_token %}<button class="boton claro">{% if siguiendo %}Dejar de seguir{% else %}Seguir{% endif %}</button></form>{% endif %}{% endif %}{% if texto %}<p class="entradilla">{{ texto }}</p>{% endif %}
 <div class="tarjetas">{% for n in pagina %}{% include "inc/tarjeta.html" %}{% if forloop.counter == 8 %}{% anuncio "listado" %}{% endif %}{% empty %}<p class="vacio">Todavía no hay novelas aquí.</p>{% endfor %}</div>
 {% include "inc/paginas.html" %}{% endblock %}

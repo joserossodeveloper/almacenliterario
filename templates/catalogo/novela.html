@@ -16,6 +16,8 @@
     <button class="boton">{% if entrada %}Guardar{% else %}Poner en mi estante{% endif %}</button>
     {% if entrada %}<button class="enlace" name="quitar" value="1">Quitar</button>{% endif %}
   </form>
+  {% if entrada %}<div class="apuntes">{% if entrada.etiquetas %}<p><small>Mis etiquetas</small><br>{{ entrada.etiquetas }}</p>{% endif %}{% if entrada.apuntes %}<p><small>Mis apuntes</small><br>{{ entrada.apuntes|linebreaksbr }}</p>{% endif %}<a href="{% url 'apuntes' entrada.pk %}">{% if entrada.apuntes or entrada.etiquetas %}Editar apuntes{% else %}Añadir apuntes privados{% endif %}</a></div>
+  {% else %}<form class="apuntes" method="post" action="{% url 'ocultar_novela' novela.slug %}">{% csrf_token %}<button class="enlace">{% if oculta %}Volver a mostrar en Novedades{% else %}No me interesa{% endif %}</button></form>{% endif %}
   {% else %}<a class="boton ancho-total" href="{% url 'entrar' %}?next={{ request.path|urlencode }}">Poner en mi estante</a>{% endif %}{% endif %}
   <dl class="datos-ficha">
     <dt>Tipo</dt><dd>{{ novela.get_tipo_display }}</dd>

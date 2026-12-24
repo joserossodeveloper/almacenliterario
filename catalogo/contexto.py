@@ -15,6 +15,7 @@ def sitio(request):
         datos["con_novedades"] = usuario.entradas.filter(
             estado="leyendo", novela__ultimo_capitulo__gte=F("capitulo") + 1
         ).count()
+        datos["sin_leer"] = usuario.notificaciones.filter(leida=False).count()
         if usuario.is_staff:
             datos["por_revisar"] = sum(
                 m.objects.filter(revision="pendiente").count() for m in (Novela, Grupo, Lanzamiento)

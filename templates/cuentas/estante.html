@@ -1,12 +1,21 @@
 {% extends "base.html" %}{% load almacen %}
 {% block titulo %}Mi estante · {{ NOMBRE_SITIO }}{% endblock %}
 {% block contenido %}<div class="titular"><h1>Mi estante</h1><form class="orden"><input type="hidden" name="estado" value="{{ estado }}"><label for="orden">Ordenar por</label><select name="orden" id="orden" data-enviar>{% for k, v in ordenes %}<option value="{{ k }}"{% if k == orden %} selected{% endif %}>{{ v }}</option>{% endfor %}</select><noscript><button>Ordenar</button></noscript></form></div>
-<nav class="pestanas" aria-label="Estado">{% for k, v, c in pestanas %}<a href="?estado={{ k }}&amp;orden={{ orden }}"{% if k == estado %} aria-current="true"{% endif %}>{{ v }} <small>{{ c }}</small></a>{% endfor %}</nav>
+<form class="busca-estante"><input type="hidden" name="estado" value="todo"><input type="hidden" name="orden" value="{{ orden }}">
+<input type="search" name="q" value="{{ q }}" placeholder="Buscar en mi estante" aria-label="Buscar en mi estante" maxlength="100">
+<select name="genero" aria-label="Género"><option value="">Todos los géneros</option>{% for g in generos %}<option value="{{ g.slug }}"{% if g.slug == genero %} selected{% endif %}>{{ g }}</option>{% endfor %}</select>
+{% if mis_etiquetas %}<select name="etiqueta" aria-label="Mi etiqueta"><option value="">Todas mis etiquetas</option>{% for e in mis_etiquetas %}<option{% if e == etiqueta %} selected{% endif %}>{{ e }}</option>{% endfor %}</select>{% endif %}
+<button class="boton claro">Buscar</button>{% if buscando %}<a href="{% url 'mi_estante' %}">Quitar búsqueda</a>{% endif %}</form>
+<nav class="pestanas" aria-label="Estado">{% for k, v, c in pestanas %}<a href="{% querystring estado=k p=None %}"{% if k == estado %} aria-current="true"{% endif %}>{{ v }} <small>{{ c }}</small></a>{% endfor %}</nav>
 {% if pagina.object_list %}<ul class="balda">{% for e in pagina %}<li>
+<input type="checkbox" name="e" value="{{ e.pk }}" form="lote" aria-label="Marcar {{ e.novela }}">
 <a href="{{ e.novela.get_absolute_url }}" tabindex="-1" aria-hidden="true">{% portada e.novela %}</a>
-<div class="que"><a class="nombre" href="{{ e.novela.get_absolute_url }}">{{ e.novela }}</a><span class="suave">{% if estado == "todo" %}{{ e.get_estado_display }} · {% endif %}{% if e.nota %}Mi nota: {{ e.nota }}{% else %}Sin nota{% endif %}</span></div>
+<div class="que"><a class="nombre" href="{{ e.novela.get_absolute_url }}">{{ e.novela }}</a><span class="suave">{% if estado == "todo" %}{{ e.get_estado_display }} · {% endif %}{% if e.nota %}Mi nota: {{ e.nota }}{% else %}Sin nota{% endif %}{% if e.etiquetas %} · {{ e.etiquetas }}{% endif %}</span>{% if e.apuntes %}<a class="suave apunte" href="{% url 'apuntes' e.pk %}">{{ e.apuntes|truncatechars:80 }}</a>{% endif %}</div>
 <form method="post" action="{% url 'estante_guardar' e.novela.slug %}" class="avance">{% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}">
 <label>Cap. <input type="number" name="capitulo" min="0" max="99999" step="0.1" value="{{ e.capitulo|crudo }}" aria-label="Capítulo de {{ e.novela }}"></label><span class="suave">de {{ e.novela.ultimo_capitulo|num|default:"0" }}</span><button class="enlace">Guardar</button></form>
 <div class="faltan">{% if e.nuevos %}<a class="talon" href="{% url 'seguir_leyendo' e.novela.slug %}">{{ e.nuevos }} por leer</a>{% else %}<span class="suave">Al día</span>{% endif %}</div>
-</li>{% endfor %}</ul>{% include "inc/paginas.html" %}
-{% else %}<div class="vacio"><p>No hay nada en esta balda.</p><a class="boton" href="{% url 'explorar' %}">Buscar una novela</a></div>{% endif %}{% endblock %}
+</li>{% endfor %}</ul>
+<form method="post" id="lote" class="lote" action="{% url 'estante_lote' %}">{% csrf_token %}<input type="hidden" name="volver" value="{{ request.get_full_path }}"><label class="todas" hidden><input type="checkbox" data-marcar-todas> Marcar todas</label><label for="accion">Con las marcadas</label><select name="accion" id="accion"><option value="">Elige…</option>{% for k, v in estados %}<option value="{{ k }}">Mover a {{ v }}</option>{% endfor %}<option value="quitar">Quitar del estante</option></select><button class="boton claro">Aplicar</button></form>
+{% include "inc/paginas.html" %}
+{% else %}<div class="vacio"><p>{% if buscando %}Nada en tu estante coincide con la búsqueda.{% else %}No hay nada en esta balda.{% endif %}</p><a class="boton" href="{% url 'explorar' %}">Buscar una novela</a></div>{% endif %}
+<p class="acciones"><a href="{% url 'historial' %}">Historial de lectura</a><a href="{% url 'exportar' %}">Exportar a Excel (CSV)</a></p>{% endblock %}
