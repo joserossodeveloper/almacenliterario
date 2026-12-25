@@ -13,6 +13,7 @@ from django.views.decorators.http import require_POST
 
 from catalogo.models import Genero, Novela
 from catalogo import importar as lector
+from catalogo.equipo import puede_bloquear
 from catalogo.servicios import anotar_busqueda, buscar, para_ti as sugeridas, recalcular_lectores, supera_limite
 from catalogo.views import ip, paginar, volver
 
@@ -97,7 +98,7 @@ def _buscar_en_estante(request, entradas):
     }
 
 
-def _estante(request, dueno, plantilla, visibles_para):
+def _estante(request, dueno, plantilla, visibles_para, **mas):
     entradas = dueno.entradas.filter(
         novela__in=Novela.objects.visibles(visibles_para)
     ).select_related("novela").annotate(faltan=F("novela__ultimo_capitulo") - F("capitulo"))
@@ -112,7 +113,7 @@ def _estante(request, dueno, plantilla, visibles_para):
     if estado != "todo":
         entradas = entradas.filter(estado=estado)
     return render(request, plantilla, {
-        **extra, "dueno": dueno, "pagina": paginar(request, entradas.order_by(*ORDENES[orden][1]), 40),
+        **extra, **mas, "dueno": dueno, "pagina": paginar(request, entradas.order_by(*ORDENES[orden][1]), 40),
         "estado": estado, "orden": orden, "ordenes": [(k, v[0]) for k, v in ORDENES.items()],
         "pestanas": [(k, n, cuenta.get(k, 0)) for k, n in Entrada.Estado.choices]
         + [("todo", "Todo", sum(cuenta.values()))],
@@ -130,7 +131,8 @@ def mi_estante(request):
 
 def perfil(request, username):
     dueno = get_object_or_404(Usuario, username=username, is_active=True)
-    return _estante(request, dueno, "cuentas/perfil.html", request.user)
+    return _estante(request, dueno, "cuentas/perfil.html", request.user,
+                    puede_bloquear=puede_bloquear(request.user, dueno))
 
 
 @login_required
@@ -153,6 +155,9 @@ def ajustes(request):
 def borrar_cuenta(request):
     if request.user.is_superuser:
         raise Http404  # evita quedarse sin administrador por accidente
+    if request.user.is_staff:  # con la cuenta se iría también lo apuntado en el registro
+        messages.info(request, "Eres del equipo. Pide antes que te quiten y podrás borrar tu cuenta.")
+        return redirect("ajustes")
     form = BorrarCuentaForm(request.POST or None, usuario=request.user)
     if request.method == "POST" and form.is_valid():
         usuario = request.user

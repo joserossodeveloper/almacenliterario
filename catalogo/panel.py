@@ -3,8 +3,7 @@ import csv
 from datetime import timedelta
 
 from django.contrib import messages
-from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Count, Sum
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,20 +16,13 @@ from . import importar
 from .models import (
     Aviso, BusquedaFallida, Genero, Grupo, Lanzamiento, Novela, Resena, SolicitudGrupo, Visita,
 )
-from .servicios import capitulos_para_equipo, enlaces_caidos, resolver_solicitud, resolver_web
+from .permisos import apuntar, equipo
+from .servicios import (
+    capitulos_para_equipo, enlaces_caidos, historial_envios, resolver_solicitud, resolver_web,
+)
 
 MODELOS = {"novela": Novela, "grupo": Grupo, "capitulo": Lanzamiento, "aviso": Aviso}
-
-
-def equipo(vista):
-    @login_required
-    def dentro(request, *args, **kwargs):
-        u = request.user
-        if not (u.is_staff and u.has_perms([
-                f"catalogo.change_{m._meta.model_name}" for m in MODELOS.values()])):
-            raise PermissionDenied
-        return vista(request, *args, **kwargs)
-    return dentro
+LLEGASTE_TARDE = "Alguien del equipo ya lo había revisado."
 
 
 @equipo
@@ -47,16 +39,27 @@ def panel(request):
             Resena.objects.filter(creado__gte=desde).count(),
             Lanzamiento.objects.filter(creado__gte=desde, revision="publicado").count(),
         ))
-    pendientes = {"revision": "pendiente"}
+    novelas = list(Novela.objects.filter(revision="pendiente").select_related(
+        "enviado_por").prefetch_related("autores", "generos").order_by("creado")[:20])
+    grupos = list(Grupo.objects.filter(revision="pendiente").select_related(
+        "enviado_por").order_by("creado")[:20])
+    capitulos = list(capitulos_para_equipo().select_related(
+        "novela", "grupo", "enviado_por").order_by("novela__titulo", "capitulo")[:100])
+    envios = [*novelas, *grupos, *capitulos]
+    historial = historial_envios({e.enviado_por_id for e in envios if e.enviado_por_id})
+    for e in envios:
+        e.antes = historial.get(e.enviado_por_id)
+    for c in capitulos:
+        c.suyo = bool(c.grupo and c.grupo.es_suyo(c.url))
+        # Marcado de entrada solo lo que casi seguro está bien; el resto pide mirarlo.
+        c.fiable = c.suyo and (not c.enviado_por_id or bool(
+            c.antes and c.antes["publicados"] >= 3 and c.antes["rechazados"] * 10 <= c.antes["publicados"]))
+    capitulos.sort(key=lambda c: not c.fiable)
     return render(request, "catalogo/panel.html", {
-        "novelas": Novela.objects.filter(**pendientes).select_related("enviado_por").prefetch_related(
-            "autores", "generos").order_by("creado")[:20],
-        "grupos": Grupo.objects.filter(**pendientes).select_related("enviado_por").order_by("creado")[:20],
+        "novelas": novelas, "grupos": grupos, "capitulos": capitulos,
         "solicitudes": SolicitudGrupo.objects.filter(estado="pendiente").exclude(
             grupo__revision="rechazado").select_related("grupo", "usuario").order_by("creado")[:30],
         "webs": Grupo.objects.exclude(web_nueva="").annotate(caps=Count("lanzamientos"))[:30],
-        "capitulos": capitulos_para_equipo().select_related(
-            "novela", "grupo", "enviado_por").order_by("novela__titulo", "capitulo")[:100],
         "avisos": Aviso.objects.filter(resuelto=False).select_related("usuario").order_by("creado")[:30],
         "caidos": enlaces_caidos().select_related(
             "novela", "grupo").order_by("novela__titulo", "capitulo")[:100],
@@ -70,51 +73,68 @@ def panel(request):
 
 @equipo
 @require_POST
+@transaction.atomic
 def revisar(request, tipo):
     if tipo not in MODELOS:
         raise Http404
     ids = [i for i in request.POST.getlist("id") if i.isdigit()]
     accion = request.POST.get("accion")
+    # Bloqueados mientras tanto: si dos personas pulsan a la vez, solo cuenta la primera.
+    objetos = MODELOS[tipo].objects.select_for_update().filter(pk__in=ids)
     if tipo == "aviso":
-        Aviso.objects.filter(pk__in=ids).update(resuelto=True)
-        messages.success(request, "Aviso resuelto.")
+        hechos, hizo, dicho = list(objetos.filter(resuelto=False)), "resolvió el aviso", "Avisos resueltos"
+        objetos.update(resuelto=True)
     elif tipo == "capitulo" and accion == "funciona":
-        n = Lanzamiento.objects.filter(pk__in=ids).update(fallos=0, comprobado=timezone.now())
-        messages.success(request, f"Marcados como buenos: {n}.")
-    elif tipo == "capitulo" and accion == "retirar":
-        n = 0
-        for obj in Lanzamiento.objects.filter(pk__in=ids, revision="publicado"):
-            obj.revision = "rechazado"
-            obj.save()
-            n += 1
-        messages.success(request, f"Retirados: {n}.")
-    elif accion in ("publicado", "rechazado"):
-        n = 0
+        hechos, hizo, dicho = list(objetos.filter(fallos__gt=0)), "dio por bueno el enlace de", "Marcados como buenos"
+        objetos.update(fallos=0, comprobado=timezone.now())
+    else:
+        de, a, hizo, dicho = {
+            "publicado": ("pendiente", "publicado", "publicó", "Publicados"),
+            "rechazado": ("pendiente", "rechazado", "rechazó", "Rechazados"),
+            "retirar": ("publicado", "rechazado", "retiró", "Retirados"),
+        }.get(accion, (None,) * 4)
+        if not de or accion == "retirar" and tipo != "capitulo":
+            raise Http404
+        hechos = list(objetos.filter(revision=de))
         # Uno a uno: así se recalculan contadores y salen los avisos a los lectores.
-        for obj in MODELOS[tipo].objects.filter(pk__in=ids, revision="pendiente"):
-            obj.revision = accion
+        for obj in hechos:
+            obj.revision = a
             obj.save()
-            n += 1
-        messages.success(request, f"{'Publicados' if accion == 'publicado' else 'Rechazados'}: {n}.")
+    if hechos:
+        apuntar(request.user, hizo, *hechos)
+        messages.success(request, f"{dicho}: {len(hechos)}.")
+    else:
+        messages.info(request, LLEGASTE_TARDE if ids else "No has marcado nada.")
     return redirect("panel")
 
 
 @equipo
 @require_POST
+@transaction.atomic
 def solicitud(request, pk):
-    s = get_object_or_404(SolicitudGrupo.objects.select_related("grupo", "usuario"), pk=pk, estado="pendiente")
+    s = SolicitudGrupo.objects.select_for_update(of=["self"]).select_related("grupo", "usuario").filter(
+        pk=pk, estado="pendiente").first()
+    if not s:
+        messages.info(request, LLEGASTE_TARDE)
+        return redirect("panel")
     aceptar = request.POST.get("accion") == "aceptar"
     resolver_solicitud(s, aceptar)
+    apuntar(request.user, f"{'dio' if aceptar else 'negó'} a {s.usuario.username} la cuenta de", s.grupo)
     messages.success(request, f"{s.usuario.username} ya lleva {s.grupo}." if aceptar else "Petición rechazada.")
     return redirect("panel")
 
 
 @equipo
 @require_POST
+@transaction.atomic
 def web(request, pk):
-    g = get_object_or_404(Grupo.objects.exclude(web_nueva=""), pk=pk)
+    g = Grupo.objects.select_for_update().exclude(web_nueva="").filter(pk=pk).first()
+    if not g:
+        messages.info(request, LLEGASTE_TARDE)
+        return redirect("panel")
     aceptar = request.POST.get("accion") == "aceptar"
-    n = resolver_web(g, aceptar)
+    nueva, n = g.web_nueva, resolver_web(g, aceptar)
+    apuntar(request.user, f"{'aprobó' if aceptar else 'rechazó'} la web {nueva} de", g)
     messages.success(request, f"{g}: web cambiada. Capítulos pasados al dominio nuevo: {n}." if aceptar
                      else f"{g}: cambio rechazado.")
     return redirect("panel")
@@ -143,6 +163,8 @@ def importar_novelas(request):
         else:
             datos["creadas"], datos["errores"] = importar.importar_novelas(
                 importar.texto_de(archivo), request.user)
+            if datos["creadas"]:
+                apuntar(request.user, "importó novelas desde un archivo")
     return render(request, "catalogo/importar.html", datos)
 
 

@@ -83,7 +83,12 @@ docker compose start web tareas
   La opción aparece para el equipo, los colaboradores de confianza y los grupos con cuenta.
 - **Enlaces caídos:** el sitio repasa los capítulos poco a poco; los que ya no existen salen en el panel.
 - **Correo:** si configuras `EMAIL_HOST`, los lectores confirman su correo antes de publicar.
-- **Colaboradores:** marca «colaborador de confianza» en un usuario y lo que envíe se publica solo.
+- **Equipo:** en Panel → Equipo nombras moderadores con su nombre de usuario. Revisan el panel,
+  corrigen fichas y bloquean cuentas; no ven los anuncios ni los usuarios de la Trastienda, no
+  nombran a nadie y no pueden borrar novelas ni grupos. Ahí mismo está el registro de quién hizo qué,
+  y los lectores que ya envían bien, para darles confianza y dejar de revisarlos. No des a nadie
+  «superusuario» en la Trastienda: podría quitarte a ti.
+- **Colaboradores:** lo que envía un «colaborador de confianza» se publica solo.
 - **Anuncios:** Trastienda → Anuncios (solo superusuarios). Espacios: cabecera, lateral, listado
   y ficha. No salen en fichas para adultos, ni a quien tiene activado el contenido adulto o
   «sin anuncios».

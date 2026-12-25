@@ -1079,3 +1079,135 @@ class Grupos(Base):
         for m in ("grupo", "solicitudgrupo", "traduccion"):
             self.assertEqual(self.client.get(f"/trastienda/catalogo/{m}/").status_code, 200)
         self.assertEqual(self.client.get(f"/trastienda/catalogo/grupo/{self.grupo.pk}/change/").status_code, 200)
+
+
+class Equipo(Base):
+    """Moderadores: que puedan ayudar sin poder hacerse con el sitio."""
+
+    def nombrar(self, quien="beto", papel="moderador"):
+        return self.client.post("/panel/equipo/nombrar/", {"usuario": quien, "papel": papel}, follow=True)
+
+    def moderador(self):
+        self.client.force_login(self.jefa)
+        self.nombrar()
+        self.beto = Usuario.objects.get(pk=self.beto.pk)
+        self.client.force_login(self.beto)
+
+    def test_nombrar_y_quitar(self):
+        self.client.force_login(self.beto)
+        self.assertEqual(self.client.get("/panel/equipo/").status_code, 403)
+        self.client.force_login(self.jefa)
+        self.assertContains(self.nombrar("nadie"), "No hay ninguna cuenta activa")
+        self.assertContains(self.nombrar("BETO"), "beto ya puede entrar en el panel")
+        self.assertIn("Ya eres del equipo", self.beto.notificaciones.get().texto)
+        self.client.force_login(self.beto)
+        for r in ("/panel/", "/panel/equipo/", "/panel/importar/", "/trastienda/", "/trastienda/catalogo/novela/",
+                  f"/trastienda/catalogo/novela/{self.n.pk}/change/", f"/trastienda/catalogo/grupo/{self.grupo.pk}/change/",
+                  "/trastienda/catalogo/resena/", "/trastienda/catalogo/aviso/", f"/grupo/{self.grupo.slug}/gestionar/"):
+            self.assertEqual(self.client.get(r).status_code, 200, r)
+        self.client.force_login(self.jefa)
+        self.client.post(f"/panel/equipo/{self.beto.pk}/quitar/")
+        self.client.force_login(self.beto)
+        for r, codigo in (("/panel/", 403), ("/panel/equipo/", 403), ("/trastienda/", 302),
+                          (f"/grupo/{self.grupo.slug}/gestionar/", 404)):
+            self.assertEqual(self.client.get(r).status_code, codigo, r)
+
+    def test_un_moderador_no_puede_subir_ni_tocar_lo_del_dueno(self):
+        self.moderador()
+        self.assertEqual(self.nombrar("ana").status_code, 403)
+        self.assertEqual(self.client.post(f"/panel/equipo/{self.jefa.pk}/quitar/").status_code, 403)
+        for quien in (self.jefa, self.beto):
+            self.assertEqual(self.client.post(f"/panel/bloquear/{quien.pk}/").status_code, 404)
+        for r in (f"cuentas/usuario/{self.beto.pk}/change/", "cuentas/usuario/", "cuentas/usuario/add/", "auth/group/",
+                  "anuncios/anuncio/", f"catalogo/novela/{self.n.pk}/delete/", f"catalogo/grupo/{self.grupo.pk}/delete/"):
+            self.assertEqual(self.client.get("/trastienda/" + r).status_code, 403, r)
+            self.assertEqual(self.client.post("/trastienda/" + r, {"is_superuser": "on"}).status_code, 403, r)
+        r = self.client.get("/panel/equipo/")
+        self.assertNotContains(r, "Sumar a alguien")
+        self.client.post("/cuenta/borrar/", {"clave": "clave-larga-2", "password": "clave-larga-2"})
+        self.assertTrue(Usuario.objects.filter(pk=self.beto.pk).exists())
+        self.jefa.refresh_from_db()
+        self.assertTrue(self.jefa.is_superuser and self.jefa.is_active)
+        self.client.force_login(self.jefa)
+        self.assertEqual(self.client.post(f"/panel/equipo/{self.jefa.pk}/quitar/").status_code, 404)
+
+    def test_registro_y_dos_a_la_vez(self):
+        self.moderador()
+        caps = [Lanzamiento.objects.create(novela=self.n, capitulo=c, url="https://example.com/x", revision="pendiente",
+                                           enviado_por=self.ana) for c in range(10, 15)]
+        self.assertContains(self.client.get("/panel/"), "primer envío")
+        d = {"id": [c.pk for c in caps], "accion": "publicado"}
+        self.assertContains(self.client.post("/panel/revisar/capitulo/", d, follow=True), "Publicados: 5")
+        self.client.force_login(self.jefa)
+        r = self.client.post("/panel/revisar/capitulo/", {**d, "accion": "rechazado"}, follow=True)
+        self.assertContains(r, "ya lo había revisado")
+        self.assertEqual(Lanzamiento.objects.filter(revision="publicado", capitulo__gte=10).count(), 5)
+        r = self.client.get("/panel/equipo/?de=beto")
+        self.assertContains(r, "publicó 5 capítulos")
+        self.assertContains(r, f"/trastienda/catalogo/lanzamiento/{caps[0].pk}/change/")
+        self.assertContains(self.client.get("/panel/equipo/"), "nombró moderador a beto")
+        s = SolicitudGrupo.objects.create(grupo=self.grupo, usuario=self.ana)
+        for dicho in ("ya lleva", "ya lo había revisado"):
+            self.assertContains(self.client.post(f"/panel/solicitud/{s.pk}/", {"accion": "aceptar"}, follow=True), dicho)
+        self.assertContains(self.client.get("/panel/equipo/"), "dio a ana la cuenta de")
+        self.assertEqual(self.client.post("/panel/revisar/novela/", {"id": 1, "accion": "retirar"}).status_code, 404)
+
+    def test_solo_marca_lo_fiable(self):
+        self.grupo.web = "https://linterna.net"
+        self.grupo.save()
+        for i in range(3):
+            Lanzamiento.objects.create(novela=self.n, capitulo=50 + i, url="https://x.example.com/", enviado_por=self.ana)
+        for c, url, quien in ((60, "https://linterna.net/60", self.ana), (61, "https://linterna.net/61", None),
+                              (62, "https://copias.com/62", self.ana), (63, "https://linterna.net/63", self.beto)):
+            Lanzamiento.objects.create(novela=self.n, grupo=self.grupo, capitulo=c, url=url, enviado_por=quien,
+                                       revision="pendiente")
+        self.client.force_login(self.jefa)
+        r = self.client.get("/panel/")
+        self.assertEqual([(int(c.capitulo), c.fiable) for c in r.context["capitulos"]],
+                         [(60, True), (61, True), (62, False), (63, False)])
+        self.assertContains(r, "No va a la web del grupo", count=1)
+
+    def test_registro_de_la_trastienda(self):
+        self.moderador()
+        self.client.post("/trastienda/catalogo/novela/", {"action": "rechazar", "_selected_action": self.n.pk})
+        self.client.post("/trastienda/catalogo/genero/add/", {"nombre": "Terror cósmico"})
+        self.client.post(f"/grupo/{self.grupo.slug}/gestionar/revisar/", {"id": self.caps[0].pk, "accion": "retirar"})
+        r = self.client.get("/panel/equipo/")
+        for texto in ("rechazó", "añadió", "Terror cósmico", "hizo cambios en la cuenta de"):
+            self.assertContains(r, texto)
+
+    def test_bloquear(self):
+        for i in range(2):
+            Novela.objects.create(titulo=f"Spam {i}", sinopsis="x", revision="pendiente", enviado_por=self.ana)
+        resena = Resena.objects.create(novela=self.n, usuario=self.ana, nota=1, texto="spam " * 10)
+        otra = self.client_class()
+        otra.force_login(self.ana)
+        self.assertNotContains(otra.get("/cuenta/lector/beto/"), "Bloquear esta cuenta")
+        self.assertEqual(otra.post(f"/panel/bloquear/{self.beto.pk}/").status_code, 403)
+        self.moderador()
+        self.assertContains(self.client.get("/cuenta/lector/ana/"), "Bloquear esta cuenta")
+        r = self.client.post(f"/panel/bloquear/{self.ana.pk}/", {"resenas": "1"}, follow=True)
+        self.assertContains(r, "Envíos pendientes rechazados: 2")
+        self.assertContains(r, "Cuentas bloqueadas")
+        resena.refresh_from_db()
+        self.assertTrue(resena.oculta)
+        self.assertEqual(otra.get("/cuenta/estante/").status_code, 302)  # la sesión abierta deja de valer
+        self.client.post(f"/panel/bloquear/{self.ana.pk}/", {"accion": "desbloquear"})
+        self.assertTrue(Usuario.objects.get(pk=self.ana.pk).is_active)
+
+    def test_confianza(self):
+        for i in range(10):
+            Lanzamiento.objects.create(novela=self.n, capitulo=100 + i, url="https://example.com/x", enviado_por=self.ana)
+            Lanzamiento.objects.create(novela=self.n, capitulo=200 + i, url="https://example.com/x", enviado_por=self.beto,
+                                       revision="rechazado" if i > 7 else "publicado")
+        self.client.force_login(self.jefa)
+        r = self.client.get("/panel/equipo/")
+        self.assertEqual([u.username for u in r.context["candidatos"]], ["ana"])
+        self.nombrar("ana", "confianza")
+        self.ana.refresh_from_db()
+        self.assertTrue(self.ana.confiable and not self.ana.is_staff)
+        r = self.client.get("/panel/equipo/")
+        self.assertEqual((r.context["candidatos"], list(r.context["de_confianza"])), ([], [self.ana]))
+        self.client.post(f"/panel/equipo/{self.ana.pk}/quitar/", {"papel": "confianza"})
+        self.ana.refresh_from_db()
+        self.assertFalse(self.ana.confiable)

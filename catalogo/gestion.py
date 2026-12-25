@@ -18,6 +18,7 @@ from cuentas.models import Entrada, Usuario
 from . import feeds, servicios
 from .forms import AjustesGrupoForm, EditarCapituloForm, SolicitudForm, TraduccionForm, WebNuevaForm
 from .models import ClicDia, Grupo, Lanzamiento, Miembro, Novela, SolicitudGrupo, Traduccion
+from .permisos import apuntar, es_equipo
 from .views import limite_envios, paginar, volver
 
 
@@ -29,12 +30,14 @@ def gestiona(solo_responsable=False):
         def dentro(request, slug, *args, **kwargs):
             grupo = get_object_or_404(Grupo, slug=slug, revision="publicado")
             miembro = grupo.miembros.filter(usuario=request.user).first()
-            equipo = request.user.is_staff and request.user.has_perms(
-                ["catalogo.change_grupo", "catalogo.change_lanzamiento"])
+            equipo = es_equipo(request.user)
             request.manda = equipo or bool(miembro and miembro.responsable)
             if not (request.manda or miembro and not solo_responsable):
                 raise Http404
-            return vista(request, grupo, *args, **kwargs)
+            respuesta = vista(request, grupo, *args, **kwargs)
+            if equipo and not miembro and request.method == "POST":
+                apuntar(request.user, "hizo cambios en la cuenta de", grupo)
+            return respuesta
         return dentro
     return decorador
 

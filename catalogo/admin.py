@@ -5,6 +5,7 @@ from .models import (
     Aviso, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Miembro, Novela, Persona, Relacion, Resena,
     SolicitudGrupo, Traduccion,
 )
+from .permisos import apuntar
 
 
 @admin.action(description="Publicar lo seleccionado")
@@ -19,10 +20,13 @@ def rechazar(modeladmin, request, queryset):
 
 def _revisar(modeladmin, request, queryset, revision):
     # Uno a uno y no con update(), para que se recalculen los contadores.
-    for obj in queryset:
+    cambian = [obj for obj in queryset if obj.revision != revision]
+    for obj in cambian:
         obj.revision = revision
         obj.save()
-    modeladmin.message_user(request, f"{len(queryset)} marcados como {revision}.")
+    if cambian:
+        apuntar(request.user, "publicó" if revision == "publicado" else "rechazó", *cambian)
+    modeladmin.message_user(request, f"{len(cambian)} marcados como {revision}.")
 
 
 publicar.allowed_permissions = rechazar.allowed_permissions = ("change",)

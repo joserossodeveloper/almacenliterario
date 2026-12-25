@@ -192,3 +192,7 @@ input[type=checkbox]{width:1.35rem;height:1.35rem;flex:none}input[type=file]{pad
 .junto{display:flex;flex-wrap:wrap;gap:.2rem 1.1rem;justify-content:flex-end}.semanas th{white-space:nowrap;padding-right:.7rem;font-weight:400}.hilera small{display:block}
 @media(max-width:640px){.obras li{grid-template-columns:46px minmax(0,1fr) auto}.obras li>a:first-child{grid-row:1/3}.obras li>div{grid-column:2/4}.obras .estado{grid-column:2}.obras .boton{grid-column:3;padding:.45rem .7rem;font-size:.92rem}}
 @media(max-width:640px){.secciones{gap:.85rem;font-size:.96rem}}
+/* equipo */
+.papeles{border:0;padding:0;margin:1rem 0}.papeles legend{font-weight:600;padding:0;margin-bottom:.3rem}.papeles label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.8rem;align-items:start;padding:.7rem 0;border-top:1px solid var(--raya);cursor:pointer}.papeles input{margin-top:.3rem}
+.registro details{margin-top:.3rem}.registro li>small{white-space:nowrap}
+.ojo{color:var(--rojo);font-size:.92rem;font-weight:600}.registro details>a,.registro li>div>a,.estrecho .avisos small a{display:inline-block;padding:.15rem 0}

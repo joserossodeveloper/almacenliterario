@@ -13,7 +13,7 @@ from django.utils import timezone
 from cuentas.models import Entrada, Notificacion, Seguimiento
 
 from .models import (
-    BusquedaFallida, ClicDia, Genero, Lanzamiento, Miembro, Moderado, Novela, SolicitudGrupo, Traduccion,
+    BusquedaFallida, ClicDia, Genero, Grupo, Lanzamiento, Miembro, Moderado, Novela, SolicitudGrupo, Traduccion,
     Visita, anfitrion, normalizar,
 )
 
@@ -261,6 +261,20 @@ def capitulos_para_equipo():
     propio = Miembro.objects.filter(grupo=OuterRef("grupo"), usuario=OuterRef("enviado_por"))
     return Lanzamiento.objects.filter(revision="pendiente").filter(
         Q(creado__lt=timezone.now() - timedelta(days=3)) | ~Exists(con_cuenta) | Exists(propio))
+
+
+def historial_envios(ids=None):
+    """Cuántos envíos de cada lector se publicaron y cuántos se rechazaron."""
+    cuenta = {}
+    for modelo in (Novela, Grupo, Lanzamiento):
+        qs = modelo.objects.exclude(enviado_por=None).exclude(revision="pendiente")
+        if ids is not None:
+            qs = qs.filter(enviado_por__in=ids)
+        if modelo is Lanzamiento:
+            qs = qs.exclude(retirado_grupo=True)  # lo quitó su grupo: no es un fallo de quien lo envió
+        for quien, revision, n in qs.order_by().values_list("enviado_por", "revision").annotate(Count("pk")):
+            cuenta.setdefault(quien, {"publicados": 0, "rechazados": 0})[revision + "s"] += n
+    return cuenta
 
 
 def enlaces_caidos():

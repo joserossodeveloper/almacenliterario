@@ -1,0 +1,1 @@
+<a href="{{ u.get_absolute_url }}">{{ u.username }}</a>{% if antes %} ({{ antes.publicados }} publicado{{ antes.publicados|pluralize }}{% if antes.rechazados %}, {{ antes.rechazados }} rechazado{{ antes.rechazados|pluralize }}{% endif %}){% else %} (primer envío){% endif %}
