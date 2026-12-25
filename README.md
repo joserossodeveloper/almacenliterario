@@ -95,7 +95,9 @@ docker compose start web tareas
 
 ## Actualizar a una versión nueva
 
-En el servidor: `cd /opt/almacenliterario && sudo git pull && sudo docker compose up -d --build`. En tu PC sin Git, copia los archivos
+En el servidor: `sudo bash /opt/almacenliterario/actualizar.sh`. Hace una copia, trae los cambios y
+los parches de seguridad de Django y del resto, y arranca. Úsalo una vez al mes aunque no haya
+cambios en el sitio. En tu PC sin Git, copia los archivos
 nuevos encima (tu `db.sqlite3`, `media/` y `.env` no se tocan) y arranca como
 siempre: la base de datos se pone al día sola.
 
