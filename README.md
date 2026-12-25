@@ -70,6 +70,12 @@ docker compose start web tareas
   se reconocen bien, marca «publicar sin revisar». Si un título no se reconoce, añade a la novela
   ese nombre en «otros títulos». Con Docker se lee cada media hora; en tu PC, desde el panel o con
   `python manage.py traer_capitulos`.
+- **Peticiones:** en `/peticiones/` los lectores votan qué novelas quieren en español. Salen solas las
+  que no tienen capítulos o quedaron abandonadas. Los grupos ven lo más pedido en su cuenta y pueden
+  anunciar que preparan una. Con el primer capítulo se avisa a quienes la pidieron.
+- **Discord:** en Panel → Discord pegas la dirección de un webhook y los capítulos nuevos salen en tu
+  canal, juntos cada cinco minutos. Cada grupo puede conectar también el suyo en Ajustes. En modo
+  privado no se anuncia nada. Sin Docker, programa `python manage.py avisar_discord`.
 - **Cuentas de grupo:** quien traduce pulsa «Este es mi grupo» en su página (o lo añade nuevo) y la
   petición te sale en el panel. Asegúrate de que es del grupo antes de aceptar: el código en su web
   es buena señal, pero podría estar en un comentario. Desde entonces publica sin revisión los

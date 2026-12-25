@@ -42,7 +42,7 @@ class Listas(Base):
 
 class Fijas(Base):
     def items(self):
-        return ["inicio", "explorar", "generos", "clasificacion", "grupos", "listas", "para_grupos"]
+        return ["inicio", "explorar", "generos", "clasificacion", "grupos", "listas", "peticiones", "para_grupos"]
 
     def location(self, nombre):
         return reverse(nombre)

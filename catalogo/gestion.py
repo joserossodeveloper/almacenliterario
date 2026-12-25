@@ -16,8 +16,9 @@ from cuentas.correo import con_correo
 from cuentas.models import Entrada, Usuario
 
 from . import feeds, servicios
+from .discord import atender
 from .forms import AjustesGrupoForm, EditarCapituloForm, SolicitudForm, TraduccionForm, WebNuevaForm
-from .models import ClicDia, Grupo, Lanzamiento, Miembro, Novela, SolicitudGrupo, Traduccion
+from .models import Canal, ClicDia, Grupo, Lanzamiento, Miembro, Novela, SolicitudGrupo, Traduccion
 from .permisos import apuntar, es_equipo
 from .views import limite_envios, paginar, volver
 
@@ -134,8 +135,35 @@ def resumen(request, grupo):
         ajenos=[lan for lan in pendientes if not lan.suyo],
         caidos=grupo.lanzamientos.filter(revision="publicado", fallos__gte=2).select_related(
             "novela").order_by("novela__titulo", "capitulo")[:100],
+        prepara=Traduccion.en_preparacion().filter(grupo=grupo).select_related("novela").order_by("-actualizado"),
+        piden=_piden(grupo),
         clics30=grupo.clics_dia.filter(dia__gte=_desde(30)).aggregate(t=Sum("total"))["t"] or 0,
         seguidores=grupo.seguidores.count())
+
+
+def _piden(grupo):
+    """Lo más pedido que aún no prepara nadie."""
+    return Novela.objects.se_buscan().filter(pedidos__gt=0).exclude(
+        pk__in=Traduccion.en_preparacion().values("novela")).order_by("-pedidos", "-publicada_en")[:5]
+
+
+@gestiona()
+@require_POST
+def preparar(request, grupo, novela):
+    """El grupo dice que va a traducir algo (o que al final no)."""
+    n = get_object_or_404(Novela, slug=novela, revision="publicado")
+    if request.POST.get("accion") == "dejar":
+        grupo.traducciones.filter(novela=n, estado="prevista").delete()
+        messages.info(request, f"Ya no aparece que prepares «{n}».")
+    elif not Novela.objects.se_buscan().filter(pk=n.pk).exists():
+        messages.info(request, f"«{n}» ya se traduce. Si también la vas a traducir, añade tu primer capítulo.")
+    elif Traduccion.en_preparacion().filter(grupo=grupo).exclude(novela=n).count() >= 5:
+        messages.error(request, "Ya preparas cinco novelas. Empieza alguna antes de anunciar otra.")
+    else:
+        t, _ = Traduccion.objects.update_or_create(grupo=grupo, novela=n, defaults={"estado": "prevista"})
+        servicios.avisar_prevista(t)
+        messages.success(request, f"Anunciado: {grupo} prepara «{n}». Quienes la pedían ya lo saben.")
+    return volver(request, _a(grupo))
 
 
 @gestiona()
@@ -328,7 +356,15 @@ def ajustes(request, grupo):
         web.save()
         messages.success(request, "Recibido. El equipo lo revisará y te avisaremos.")
         return redirect(_a(grupo, "gestionar_ajustes"))
-    return _pintar(request, grupo, "ajustes", form=form, web=web)
+    return _pintar(request, grupo, "ajustes", form=form, web=web, canal=Canal.objects.filter(grupo=grupo).first())
+
+
+@gestiona(solo_responsable=True)
+def discord(request, grupo):
+    canal, form, hecho = atender(request, grupo)
+    if hecho:
+        return redirect(_a(grupo, "gestionar_discord"))
+    return _pintar(request, grupo, "discord", canal=canal, form=form)
 
 
 def _leer(request, grupo):

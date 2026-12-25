@@ -15,12 +15,12 @@ services:
       retries: 5
       start_period: 60s
     restart: unless-stopped
-  tareas:  # cada media hora: capítulos de los feeds y repaso de enlaces
+  tareas:  # cada media hora, feeds y repaso de enlaces; cada cinco minutos, avisos en Discord
     build: .
     env_file: .env
     environment:
       DATABASE_URL: postgres://almacen:${POSTGRES_PASSWORD}@db/almacen
-    command: sh -c "while true; do sleep 60; python manage.py traer_capitulos; python manage.py comprobar_enlaces; python manage.py clearsessions; sleep 1740; done"
+    command: sh -c "sleep 60; while true; do python manage.py traer_capitulos; python manage.py comprobar_enlaces; python manage.py clearsessions; for i in 1 2 3 4 5 6; do python manage.py avisar_discord; sleep 290; done; done"
     depends_on:
       web: {condition: service_healthy}
     restart: unless-stopped

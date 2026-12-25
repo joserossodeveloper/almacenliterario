@@ -45,6 +45,7 @@
     <a href="{% url 'generos' %}"{% if u == 'generos' or u == 'genero' or u == 'etiqueta' %} aria-current="page"{% endif %}>Géneros</a>
     <a href="{% url 'clasificacion' %}"{% if 'clasificacion' in u %} aria-current="page"{% endif %}>Clasificación</a>
     <a href="{% url 'listas' %}"{% if u == 'listas' %} aria-current="page"{% endif %}>Listas</a>
+    <a href="{% url 'peticiones' %}"{% if u == 'peticiones' %} aria-current="page"{% endif %}>Peticiones</a>
     <a href="{% url 'grupos' %}"{% if u == 'grupos' %} aria-current="page"{% endif %}>Grupos</a>
     <a href="{% url 'al_azar' %}" rel="nofollow">Al azar</a>
     {% if user.is_authenticated %}<a class="derecha" href="{% url 'mi_estante' %}"{% if u == 'mi_estante' %} aria-current="page"{% endif %}>Mi estante{% if con_novedades %} <b class="cuantos" title="Novelas con capítulos nuevos">{{ con_novedades }}</b>{% endif %}</a>{% endif %}

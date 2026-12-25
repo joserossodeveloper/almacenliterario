@@ -23,6 +23,6 @@
 <div>
   <p class="total" role="status">{{ pagina.paginator.count }} novela{{ pagina.paginator.count|pluralize }}</p>
   <div class="tarjetas">{% for n in pagina %}{% include "inc/tarjeta.html" %}{% if forloop.counter == 8 %}{% anuncio "listado" %}{% endif %}{% endfor %}</div>
-  {% if not pagina.object_list %}<div class="vacio"><p>Nada coincide con esos filtros. Quita alguno, o añade la novela si falta.</p><a class="boton" href="{% url 'proponer_novela' %}">Añadir una novela</a></div>{% endif %}
+  {% if not pagina.object_list %}<div class="vacio">{% if falta %}<p>No encontramos «{{ falta|truncatechars:80 }}». Si nadie la ha traducido, pídela: los grupos ven lo que más se pide.</p><p class="acciones"><a class="boton" href="{% url 'proponer_novela' %}?pedir=1&amp;titulo={{ falta|truncatechars:200|urlencode:'' }}" rel="nofollow">Pedir su traducción</a><a href="{% url 'proponer_novela' %}">Ya está en español, añadirla</a></p>{% else %}<p>Nada coincide con esos filtros. Quita alguno, o añade la novela si falta.</p><a class="boton" href="{% url 'proponer_novela' %}">Añadir una novela</a>{% endif %}</div>{% endif %}
   {% include "inc/paginas.html" %}
 </div></div>{% endblock %}

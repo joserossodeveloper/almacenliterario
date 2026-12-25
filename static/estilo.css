@@ -196,3 +196,9 @@ input[type=checkbox]{width:1.35rem;height:1.35rem;flex:none}input[type=file]{pad
 .papeles{border:0;padding:0;margin:1rem 0}.papeles legend{font-weight:600;padding:0;margin-bottom:.3rem}.papeles label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.8rem;align-items:start;padding:.7rem 0;border-top:1px solid var(--raya);cursor:pointer}.papeles input{margin-top:.3rem}
 .registro details{margin-top:.3rem}.registro li>small{white-space:nowrap}
 .ojo{color:var(--rojo);font-size:.92rem;font-weight:600}.registro details>a,.registro li>div>a,.estrecho .avisos small a{display:inline-block;padding:.15rem 0}
+/* peticiones */
+.pedidas{list-style:none;margin:1.2rem 0 0;padding:0}.pedidas>li{display:grid;grid-template-columns:74px minmax(0,1fr) 7.5rem;gap:.4rem 1.2rem;padding:1.1rem 0;border-bottom:1px solid var(--raya);scroll-margin-top:1rem}.pedidas h2{font-size:1.15rem;margin:0}.pedidas h2 a{color:var(--tinta);text-decoration:none}.pedidas h2 a:hover{text-decoration:underline}.pedidas p{margin:.25rem 0}
+.pedidas .datos{color:var(--suave);font-size:.94rem}.pedidas .verificado{white-space:normal}.voto{text-align:center}.voto p{margin:0 0 .5rem}.voto b{display:block;font:700 1.7rem/1.1 Zilla,Georgia,serif}.voto span{color:var(--suave);font-size:.92rem}.voto .boton{width:100%}
+.pedir{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1.2rem;margin:1rem 0}.pedir p{margin:0;flex:1 1 14rem}.ficha-cuerpo .pedir form{margin:0}
+@media(max-width:640px){.pedidas>li{grid-template-columns:62px minmax(0,1fr)}.voto{grid-column:2;display:flex;align-items:center;justify-content:space-between;gap:1rem}.voto p{margin:0}.voto b{display:inline}.voto .boton{width:auto;min-width:7rem}}
+@media(pointer:coarse){.pedidas h2 a{display:inline-block;padding-block:.35rem}.pedidas h2{margin-top:-.35rem}.estrecho summary{padding-block:.5rem}}

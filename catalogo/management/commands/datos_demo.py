@@ -8,8 +8,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from catalogo.models import (
-    ClicDia, EnLista, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Miembro, Novela, Persona, Relacion,
-    Resena, Traduccion, Visita,
+    ClicDia, EnLista, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Miembro, Novela, Persona, Peticion,
+    Relacion,    Resena, Traduccion, Visita,
 )
 from catalogo.servicios import recalcular_lanzamientos
 from cuentas.models import Entrada, Usuario
@@ -39,6 +39,16 @@ OPINIONES = [
     "Empieza despacio, pero a partir del segundo arco no pude soltarla. Los secundarios tienen vida propia y la traducción se lee con naturalidad.",
     "La idea es estupenda y el humor funciona. Le sobra algún combate en la parte central, aunque el cierre de cada arco compensa.",
     "Me gustó más el mundo que el protagonista. Aun así, cada capítulo deja una pregunta nueva y siempre acabo leyendo el siguiente.",
+]
+
+
+SIN_TRADUCIR = [
+    ("La cartera del monte Gris", "The Grey Mountain Courier", "zh",
+     "Reparte cartas entre sectas que se odian y tiene una regla: no leerlas. Hasta que una va dirigida a ella."),
+    ("Manual para criar un eclipse", "How to Raise an Eclipse", "ko",
+     "Encuentra un huevo negro en el tejado. Lo que sale se come la luz de las lámparas y la llama mamá."),
+    ("El último examen del dormitorio 9", "Dorm Nine's Final Exam", "ja",
+     "Cada noche desaparece un alumno y nadie más lo recuerda. Ella lleva una lista escondida en el zapato."),
 ]
 
 
@@ -101,6 +111,13 @@ class Command(BaseCommand):
             l = Lista.objects.create(usuario=azar.choice(lectores), titulo=tit, descripcion=desc)
             for i in ids:
                 EnLista.objects.create(lista=l, novela=novelas[i])
+        # Novelas que nadie traduce todavía, con votos.
+        for i, (tit, original, origen, sinopsis) in enumerate(SIN_TRADUCIR):
+            n = Novela.objects.create(titulo=tit, otros_titulos=original, origen=origen, sinopsis=sinopsis)
+            n.generos.set(azar.sample(list(Genero.objects.all()), 3))
+            for u in lectores[i:]:
+                Peticion.objects.create(usuario=u, novela=n)
+        Traduccion.objects.create(grupo=grupos[1], novela=Novela.objects.get(titulo=SIN_TRADUCIR[1][0]), estado="prevista")
         # Un grupo con cuenta, para ver cómo se lleva.
         Miembro.objects.create(grupo=grupos[0], usuario=lectores[0], responsable=True)
         suyas = [n for n in novelas if n.lanzamientos.filter(grupo=grupos[0]).exists()]

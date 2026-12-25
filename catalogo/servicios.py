@@ -13,7 +13,8 @@ from django.utils import timezone
 from cuentas.models import Entrada, Notificacion, Seguimiento
 
 from .models import (
-    BusquedaFallida, ClicDia, Genero, Grupo, Lanzamiento, Miembro, Moderado, Novela, SolicitudGrupo, Traduccion,
+    BusquedaFallida, ClicDia, Genero, Grupo, Lanzamiento, Miembro, Moderado, Novela, Peticion,
+    SolicitudGrupo, Traduccion,
     Visita, anfitrion, normalizar,
 )
 
@@ -214,6 +215,59 @@ def avisar_grupo(lan):
                    f"{lan.grupo} empezó a traducir «{lan.novela}».")
 
 
+def recien_publicado(*lanzamientos, anunciar=True):
+    """Capítulos de una misma novela que acaban de salir: peticiones cumplidas y aviso en Discord."""
+    from .discord import encolar
+    if lanzamientos and lanzamientos[0].novela.revision == "publicado":
+        for lan in {x.grupo_id: x for x in lanzamientos}.values():
+            _cumplir_peticiones(lan)
+        if anunciar:
+            encolar(*lanzamientos)
+
+
+def _cumplir_peticiones(lan):
+    """Salió algo que los lectores pedían: se les avisa y deja de pedirse."""
+    if lan.grupo_id:
+        vuelve = ["prevista", "dejada"] if lan.en_novedades else ["prevista"]
+        Traduccion.objects.filter(grupo=lan.grupo_id, novela=lan.novela_id, estado__in=vuelve).update(
+            estado="activa", actualizado=timezone.now())
+    pendientes = Peticion.objects.filter(novela=lan.novela_id, cumplida=None)
+    quienes = list(pendientes.values_list("usuario", flat=True))
+    if quienes:
+        pendientes.update(cumplida=timezone.now())
+        recalcular_pedidos(lan.novela_id)
+        _contar_a(quienes, lan.novela, f"cumplida:{lan.novela_id}:{lan.pk}",
+                  f"Ya se traduce «{lan.novela}», que pedías: "
+                  + (f"{lan.grupo} publicó {lan.codigo}." if lan.grupo else f"salió {lan.codigo}."))
+
+
+def reabrir_peticiones(novela_id):
+    """Se retiró lo único que había (un enlace falso, un error): los votos vuelven a contar."""
+    cumplidas = Peticion.objects.filter(novela=novela_id, cumplida__isnull=False)
+    if cumplidas.exists() and not Lanzamiento.objects.filter(novela=novela_id, revision="publicado").exists():
+        cumplidas.update(cumplida=None)
+        recalcular_pedidos(novela_id)
+
+
+def _contar_a(usuarios, novela, clave, texto):
+    Notificacion.objects.bulk_create([
+        Notificacion(usuario_id=u, clave=clave, texto=texto[:500], url=novela.get_absolute_url())
+        for u in usuarios], ignore_conflicts=True)
+
+
+def recalcular_pedidos(novela_id):
+    Novela.objects.filter(pk=novela_id).update(
+        pedidos=Peticion.objects.filter(novela=novela_id, cumplida=None).count())
+
+
+def avisar_prevista(traduccion):
+    """Un grupo dice que la va a traducir. Se cuenta una sola vez, aunque lo quite y lo ponga."""
+    n = traduccion.novela
+    _contar_a(n.peticiones.filter(cumplida=None).values_list("usuario", flat=True), n,
+              f"prevista:{traduccion.grupo_id}:{n.pk}",
+              f"{traduccion.grupo} va a traducir «{n}», que pedías.")
+
+
 def avisar_autores(novela):
     if novela.revision != "publicado" or not novela.publicada_en:
         return
@@ -355,3 +409,5 @@ def estrenar(novela):
         novela=novela, revision="publicado").select_related("novela", "grupo")}
     for lan in uno_por_grupo.values():
         avisar_grupo(lan)
+    recien_publicado(*Lanzamiento.objects.filter(
+        novela=novela, revision="publicado").select_related("novela", "grupo").order_by("capitulo"))

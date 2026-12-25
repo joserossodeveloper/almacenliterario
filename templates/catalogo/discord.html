@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block titulo %}Discord · {{ NOMBRE_SITIO }}{% endblock %}{% block cabecera_anuncio %}{% endblock %}
+{% block contenido %}<div class="titular"><h1>Avisos en Discord</h1><a href="{% url 'panel' %}">Ir al panel</a></div><div class="estrecho izquierda">
+<p class="entradilla">Cada capítulo nuevo del sitio sale en tu canal, con su enlace. Se juntan los de unos pocos minutos para no llenarlo de mensajes.</p>
+{% if privado %}<p class="aviso">Mientras el sitio esté en modo privado puedes conectar el canal y probarlo, pero no se anunciará ningún capítulo.</p>{% endif %}{% include "inc/discord.html" %}</div>{% endblock %}

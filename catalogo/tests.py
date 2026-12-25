@@ -15,9 +15,10 @@ from anuncios.models import Anuncio
 from catalogo import enlaces, feeds, servicios
 from cuentas.models import Entrada, Historial, Notificacion, Seguimiento, Usuario
 
+from . import discord
 from .models import (
-    Aviso, BusquedaFallida, ClicDia, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Miembro, Novela, Persona,
-    Resena, SolicitudGrupo, Traduccion,
+    Aviso, BusquedaFallida, Canal, ClicDia, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Miembro, Novela, Persona,
+    Peticion, PorAnunciar, Resena, SolicitudGrupo, Traduccion,
 )
 
 
@@ -48,7 +49,7 @@ class Paginas(TestCase):
 
     def rutas(self):
         n = Novela.objects.first()
-        fijas = ["inicio", "generos", "manifiesto", "explorar", "clasificacion", "grupos", "listas", "aviso", "privacidad",
+        fijas = ["inicio", "generos", "manifiesto", "explorar", "clasificacion", "grupos", "listas", "peticiones", "aviso", "privacidad",
                  "condiciones", "derechos", "para_grupos", "robots", "sitemap"]
         yield from (reverse(r) for r in fijas)
         yield from (reverse("clasificacion_periodo", args=[p]) for p in ("mes", "siempre", "nota"))
@@ -1211,3 +1212,283 @@ class Equipo(Base):
         self.client.post(f"/panel/equipo/{self.ana.pk}/quitar/", {"papel": "confianza"})
         self.ana.refresh_from_db()
         self.assertFalse(self.ana.confiable)
+
+
+class Peticiones(Base):
+    def setUp(self):
+        super().setUp()
+        self.p = Novela.objects.create(titulo="La cartera", sinopsis="Cartas.")
+
+    def pedir(self, quien, novela=None):
+        self.client.force_login(quien)
+        return self.client.post(reverse("pedir", args=[(novela or self.p).slug]), follow=True)
+
+    def pedidos(self):
+        self.p.refresh_from_db()
+        return self.p.pedidos
+
+    def test_votar_y_quitar(self):
+        self.assertEqual(self.client.get("/peticiones/").status_code, 200)
+        self.assertContains(self.client.get(self.p.get_absolute_url()), "Nadie la traduce todavía")
+        self.assertEqual(self.client.post(reverse("pedir", args=[self.p.slug])).status_code, 302)
+        self.assertEqual(self.pedidos(), 0)
+        self.assertContains(self.pedir(self.ana), "La pide 1 lector")
+        self.pedir(self.beto)
+        self.assertEqual(self.pedidos(), 2)
+        self.assertEqual(list(self.client.get("/peticiones/").context["pagina"]), [self.p])
+        self.pedir(self.beto)
+        self.assertEqual(self.pedidos(), 1)
+        self.ana.delete()
+        self.assertEqual(self.pedidos(), 0)
+
+    def test_solo_lo_que_nadie_traduce(self):
+        self.assertContains(self.pedir(self.ana, self.n), "No hace falta pedirla")
+        en_espanol = Novela.objects.create(titulo="Nuestra", sinopsis="x", origen="es")
+        oculta = Novela.objects.create(titulo="Sin revisar", sinopsis="x", revision="pendiente")
+        self.pedir(self.ana, en_espanol)
+        self.assertEqual(self.pedir(self.ana, oculta).status_code, 404)
+        self.assertFalse(Peticion.objects.exists())
+        busca = lambda: set(Novela.objects.se_buscan())  # noqa: E731
+        self.assertEqual(busca(), {self.p})
+        t = Traduccion.objects.create(grupo=self.grupo, novela=self.n, estado="dejada")
+        self.assertEqual(busca(), {self.p, self.n})
+        self.assertContains(self.client.get(self.n.get_absolute_url()), "se quedó a medias")
+        for estado in ("pausa", "licenciada", "activa"):
+            t.estado = estado
+            t.save()
+            self.assertEqual(busca(), {self.p}, estado)
+        t.estado = "dejada"
+        t.save()
+        otro = Grupo.objects.create(nombre="Otro")
+        Lanzamiento.objects.create(novela=self.n, grupo=otro, capitulo=4, url="https://o.example.com/4")
+        self.assertEqual(busca(), {self.p})
+
+    def test_se_cumple_y_avisa_una_vez(self):
+        self.pedir(self.ana)
+        for c in (1, 2):
+            Lanzamiento.objects.create(novela=self.p, grupo=self.grupo, capitulo=c, url=f"https://l.example.com/{c}")
+        self.assertIn("Ya se traduce «La cartera», que pedías: Linterna publicó c1.", self.ana.notificaciones.get().texto)
+        self.assertEqual(self.pedidos(), 0)
+        self.assertContains(self.client.get("/peticiones/?ver=conseguidas"), "La pidió 1 lector")
+        self.assertNotContains(self.client.get("/peticiones/"), "La cartera")
+        Traduccion.objects.create(grupo=self.grupo, novela=self.p, estado="dejada")  # y si la dejan, se puede volver a pedir
+        self.pedir(self.ana)
+        self.assertEqual((self.pedidos(), Peticion.objects.count()), (1, 1))
+        Lanzamiento.objects.create(novela=self.p, grupo=self.grupo, capitulo=3, url="https://l.example.com/3")
+        self.assertEqual((self.pedidos(), Traduccion.objects.get().estado), (0, "activa"))
+
+    def test_si_se_retira_vuelven_los_votos(self):
+        self.pedir(self.ana)
+        lan = Lanzamiento.objects.create(novela=self.p, capitulo=1, url="https://malo.example.com/1")
+        otro = Lanzamiento.objects.create(novela=self.p, capitulo=2, url="https://malo.example.com/2")
+        lan.revision = "rechazado"
+        lan.save()
+        self.assertEqual(self.pedidos(), 0)  # queda otro capítulo
+        otro.delete()
+        self.assertEqual(self.pedidos(), 1)
+        self.assertNotContains(self.client.get("/peticiones/?ver=conseguidas"), "La cartera")
+        self.assertContains(self.client.get("/peticiones/"), "La cartera")
+        self.p.delete()
+
+    def test_repetida_lleva_a_la_que_hay(self):
+        self.client.force_login(self.ana)
+        self.assertContains(self.client.post("/enviar/novela/?pedir=1", {"titulo": "la CARTERA"}),
+                            f'Ya la tenemos: <a href="{self.p.get_absolute_url()}">La cartera</a>')
+        self.assertNotContains(self.client.get("/explorar/?q=cartera&caps=5"), "No encontramos")
+        self.assertContains(self.client.get("/explorar/?q=nohaytal"), "No encontramos «nohaytal»")
+
+    def test_un_capitulo_pendiente_no_la_cumple(self):
+        self.pedir(self.ana)
+        lan = Lanzamiento.objects.create(novela=self.p, capitulo=1, url="https://l.example.com/1", revision="pendiente")
+        self.assertEqual(self.pedidos(), 1)
+        lan = Lanzamiento.objects.get(pk=lan.pk)
+        lan.revision = "publicado"
+        lan.save()
+        self.assertEqual(self.pedidos(), 0)
+
+    def test_varios_de_golpe_la_cumplen(self):
+        self.pedir(self.ana)
+        self.client.force_login(self.jefa)
+        self.client.post(reverse("proponer_capitulo", args=[self.p.slug]), {
+            "grupo": self.grupo.pk, "capitulo": 1, "hasta": 9, "url": "https://l.example.com/{n}"})
+        self.assertEqual((self.pedidos(), self.p.num_lanzamientos), (0, 9))
+
+    def test_el_grupo_la_prepara(self):
+        Miembro.objects.create(grupo=self.grupo, usuario=self.beto)
+        self.pedir(self.ana)
+        r = f"/grupo/{self.grupo.slug}/gestionar/preparar/{self.p.slug}/"
+        self.assertEqual(self.client.post(r).status_code, 404)  # ana no es del grupo
+        self.client.force_login(self.beto)
+        g = f"/grupo/{self.grupo.slug}/gestionar/"
+        self.assertContains(self.client.get(g), "Lo que más piden los lectores")
+        for accion in ("", "dejar", ""):
+            self.client.post(r, {"accion": accion})
+        self.assertEqual(self.ana.notificaciones.count(), 1)
+        self.assertIn("va a traducir", self.ana.notificaciones.get().texto)
+        self.assertContains(self.client.get(g), "En preparación")
+        for ruta in ("/peticiones/", self.p.get_absolute_url()):
+            self.assertContains(self.client.get(ruta), "Linterna la está preparando")
+        self.assertContains(self.client.get(f"/grupo/{self.grupo.slug}/"), "En preparación")
+        self.client.post(f"/grupo/{self.grupo.slug}/gestionar/preparar/{self.n.slug}/")  # ya se traduce
+        self.assertEqual(Traduccion.objects.count(), 1)
+        Traduccion.objects.update(actualizado=timezone.now() - timedelta(days=61))
+        self.assertNotContains(self.client.get("/peticiones/"), "preparando")
+        Lanzamiento.objects.create(novela=self.p, grupo=self.grupo, capitulo=1, url="https://l.example.com/1")
+        self.assertEqual(Traduccion.objects.get().estado, "activa")
+
+    def test_pedir_una_que_no_esta(self):
+        self.client.force_login(self.ana)
+        self.assertContains(self.client.get("/explorar/?q=Mar%26 rojo"), "?pedir=1&amp;titulo=Mar%26%20rojo")
+        r = self.client.get("/enviar/novela/?pedir=1&titulo=Mar rojo")
+        self.assertContains(r, 'value="Mar rojo"')
+        self.client.post("/enviar/novela/?pedir=1", {
+            "titulo": "Mar rojo", "nombres_autores": "Lin", "sinopsis": "Un mar.", "tipo": "web", "origen": "zh",
+            "estado": "curso", "generos": [Genero.objects.create(nombre="Mar").pk], "pido": "on"})
+        n = Novela.objects.get(titulo="Mar rojo")
+        self.assertEqual((n.revision, n.pedidos), ("pendiente", 1))
+        self.assertNotContains(self.client.get("/peticiones/"), "Mar rojo")
+        n = Novela.objects.get(pk=n.pk)
+        n.revision = "publicado"
+        n.save()
+        self.assertContains(self.client.get("/peticiones/"), "Mar rojo")
+
+
+class Discord(Base):
+    URL = "https://discord.com/api/webhooks/123456789012345678/" + "aB3_-" * 13
+
+    def setUp(self):
+        super().setUp()
+        self.canal = Canal.objects.create(url=self.URL)
+
+    def salen(self, codigo=204):
+        """Vacía la cola y devuelve lo que se mandó, tras pasarlo por las reglas de Discord."""
+        with mock.patch.object(discord, "_enviar", return_value=codigo) as m:
+            discord.enviar_todo()
+        for _, mensaje in (c.args for c in m.call_args_list):
+            fichas = mensaje["embeds"]
+            self.assertTrue(0 < len(fichas) <= 10)
+            self.assertEqual(len({f["url"] for f in fichas}), len(fichas))  # con enlace repetido, esconde uno
+            self.assertLessEqual(sum(len(f["title"]) + len(f["description"]) + len(f.get("author", {}).get("name", ""))
+                                     for f in fichas), 6000)
+        return [c.args for c in m.call_args_list]
+
+    def nuevo(self, c, novela=None, **mas):
+        return Lanzamiento.objects.create(
+            novela=novela or self.n, grupo=mas.pop("grupo", self.grupo), capitulo=c, url="https://l.example.com/", **mas)
+
+    def test_junta_los_de_una_novela(self):
+        for c in range(4, 16):
+            self.nuevo(c)
+        (url, mensaje), = self.salen()
+        ficha, = mensaje["embeds"]
+        self.assertEqual((url, ficha["title"], ficha["author"]["name"]), (self.URL, "Corazón de sal", "Linterna"))
+        self.assertIn("12 capítulos nuevos", ficha["description"])
+        self.assertIn("[c15](http", ficha["description"])
+        self.assertEqual(self.salen(), [])
+
+    def test_que_no_se_anuncia(self):
+        adulta = Novela.objects.create(titulo="Rojo", sinopsis="x", adulta=True)
+        espera = Novela.objects.create(titulo="Espera", sinopsis="x", revision="pendiente")
+        self.nuevo(5, adulta), self.nuevo(5, espera), self.nuevo(5, revision="pendiente")
+        self.nuevo(6, en_novedades=False), self.nuevo(7, fecha=timezone.now() - timedelta(days=9))
+        self.assertEqual(self.salen(), [])
+        lan = self.nuevo(8)
+        lan.revision = "rechazado"
+        lan.save()
+        self.assertEqual(self.salen(), [])
+        self.nuevo(9, fecha=timezone.now() + timedelta(hours=1))
+        self.assertEqual((self.salen(), PorAnunciar.objects.count()), ([], 1))  # programado: espera su hora
+        with override_settings(CLAVE_PRIVADA="x"):
+            self.nuevo(10)
+            self.assertEqual(self.salen(), [])
+        self.assertEqual(PorAnunciar.objects.count(), 1)
+        Canal.objects.update(adultas=True)
+        self.nuevo(11, adulta)
+        self.assertEqual(self.salen()[0][1]["embeds"][0]["title"], "Rojo")
+
+    def test_al_aprobarse_si(self):
+        espera = Novela.objects.create(titulo="Espera", sinopsis="x", revision="pendiente")
+        self.nuevo(1, espera), self.nuevo(2, espera)
+        espera = Novela.objects.get(pk=espera.pk)
+        espera.revision = "publicado"
+        espera.save()
+        lan = Lanzamiento.objects.get(pk=self.nuevo(5, revision="pendiente").pk)
+        lan.revision = "publicado"
+        lan.save()
+        self.assertEqual(len(self.salen()[0][1]["embeds"]), 2)
+        for revision in ("rechazado", "publicado"):  # retirar y recuperar no es una novedad
+            lan.revision = revision
+            lan.save()
+        self.assertEqual(self.salen(), [])
+
+    def test_titulos_con_trampa(self):
+        n = Novela.objects.create(titulo="@everyone " + "x" * 240, sinopsis="x")
+        self.nuevo(1, n, detalle="](https://malo.com) @here")
+        ficha = self.salen()[0][1]["embeds"][0]
+        self.assertNotIn("](https://malo", ficha["description"])
+        for i in range(25):
+            self.nuevo(1, Novela.objects.create(titulo=f"{i} " + "y" * 240, sinopsis="x"))
+        mensajes = self.salen()
+        self.assertEqual(sum(len(m["embeds"]) for _, m in mensajes), 25)
+        otro = Grupo.objects.create(nombre="Otro")
+        self.nuevo(2, n), self.nuevo(2, n, grupo=otro)
+        self.assertEqual(len(self.salen()[0][1]["embeds"]), 2)
+
+    def test_si_discord_falla(self):
+        self.nuevo(4)
+        for codigo in (0, 429, 500):
+            self.salen(codigo)
+            self.assertEqual(PorAnunciar.objects.count(), 1, codigo)
+        suyo = Canal.objects.create(grupo=self.grupo, url=self.URL)
+        self.nuevo(6)
+        self.assertEqual(len(self.salen(0)), 1)  # si está caído, no se prueba canal por canal
+        suyo.delete()
+        self.salen(404)
+        self.canal.refresh_from_db()
+        self.assertEqual((self.canal.activo, PorAnunciar.objects.count()), (False, 0))
+        self.assertIn("ya no existe", self.canal.fallo)
+        self.nuevo(5)
+        self.assertEqual(self.salen(), [])
+
+    def test_lo_viejo_no_se_anuncia(self):
+        self.nuevo(4)
+        PorAnunciar.objects.update(creado=timezone.now() - timedelta(days=2))
+        Lanzamiento.objects.filter(capitulo=4).update(fecha=timezone.now() - timedelta(days=2))
+        self.assertEqual(self.salen(), [])
+        self.assertFalse(PorAnunciar.objects.exists())
+
+    def test_cada_grupo_el_suyo(self):
+        self.canal.grupo = self.grupo
+        self.canal.save()
+        self.nuevo(4, grupo=Grupo.objects.create(nombre="Otro"))
+        self.assertEqual(self.salen(), [])
+        self.nuevo(5)
+        self.assertEqual(len(self.salen()), 1)
+
+    def test_conectar(self):
+        Canal.objects.all().delete()
+        Miembro.objects.create(grupo=self.grupo, usuario=self.ana, responsable=True)
+        Miembro.objects.create(grupo=self.grupo, usuario=self.beto)
+        g = f"/grupo/{self.grupo.slug}/gestionar/discord/"
+        d = {"discord": "conectar", "url": self.URL.replace("discord.com", "ptb.discord.com") + "/"}
+        with mock.patch.object(discord, "_enviar", return_value=204) as m:
+            for quien, ruta, codigo in ((self.ana, "/panel/discord/", 403), (self.beto, g, 404), (self.ana, g, 302),
+                                        (self.jefa, "/panel/discord/", 302)):
+                self.client.force_login(quien)
+                self.assertEqual(self.client.post(ruta, d).status_code, codigo)
+            self.assertEqual({c.args[0] for c in m.call_args_list}, {self.URL})
+            m.reset_mock()
+            for mala in ("https://malo.com/api/webhooks/123456789012345678/" + "a" * 68, "http://127.0.0.1/",
+                         "https://discord.com@malo.com/api/webhooks/123456789012345678/" + "a" * 68,
+                         self.URL + "/../../x", self.URL + "?x=1", "https://discord.com/invite/abc"):
+                self.assertContains(self.client.post("/panel/discord/", {**d, "url": mala}), "No es la dirección")
+            m.assert_not_called()
+        self.assertEqual(Canal.objects.count(), 2)
+        r = self.client.get("/panel/discord/")
+        self.assertContains(r, "Conectado.")
+        self.assertNotContains(r, "aB3_-")  # la dirección es una llave: no se enseña
+        with mock.patch.object(discord, "_enviar", return_value=404):
+            self.assertContains(self.client.post("/panel/discord/", d), "Discord no la reconoce")
+        self.assertEqual(Canal.objects.count(), 2)
+        self.client.post("/panel/discord/", {"discord": "quitar"})
+        self.assertEqual(Canal.objects.get().grupo, self.grupo)

@@ -7,5 +7,5 @@
 <a href="{% url 'gestionar_capitulos' grupo.slug %}"{% if pestana == "capitulos" %} aria-current="page"{% endif %}>Capítulos</a>
 <a href="{% url 'gestionar_cifras' grupo.slug %}"{% if pestana == "cifras" %} aria-current="page"{% endif %}>Visitas</a>
 <a href="{% url 'gestionar_miembros' grupo.slug %}"{% if pestana == "miembros" %} aria-current="page"{% endif %}>Miembros</a>
-{% if manda %}<a href="{% url 'gestionar_ajustes' grupo.slug %}"{% if pestana == "ajustes" %} aria-current="page"{% endif %}>Ajustes</a>{% endif %}</nav>
+{% if manda %}<a href="{% url 'gestionar_ajustes' grupo.slug %}"{% if pestana == "ajustes" or pestana == "discord" %} aria-current="page"{% endif %}>Ajustes</a>{% endif %}</nav>
 {% block dentro %}{% endblock %}{% endblock %}

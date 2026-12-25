@@ -1,0 +1,4 @@
+{% extends "gestion/base.html" %}
+{% block pestana %}Discord{% endblock %}
+{% block dentro %}<div class="estrecho izquierda"><h2>Avisos en tu Discord</h2>
+<p>Cada capítulo nuevo de {{ grupo }} sale en el canal que elijas, con su enlace. Solo los tuyos.</p>{% include "inc/discord.html" %}<p><a href="{% url 'gestionar_ajustes' grupo.slug %}">Volver a Ajustes</a></p></div>{% endblock %}

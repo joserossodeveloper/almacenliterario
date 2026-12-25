@@ -1,6 +1,7 @@
 import io
 import re
 import unicodedata
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -10,6 +11,7 @@ from django.core.validators import (
     FileExtensionValidator, MaxValueValidator, MinValueValidator, URLValidator,
 )
 from django.db import models
+from django.db.models import Exists, OuterRef, Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -265,6 +267,15 @@ class NovelaQuerySet(models.QuerySet):
             qs = qs.filter(adulta=False)
         return qs
 
+    def se_buscan(self):
+        """Las que ahora mismo nadie traduce: sin capítulos, o abandonadas por todos sus grupos."""
+        dejada = Traduccion.objects.filter(
+            grupo=OuterRef("grupo"), novela=OuterRef("novela"), estado=Traduccion.Estado.DEJADA)
+        vivos = Lanzamiento.objects.filter(
+            ~Exists(dejada), novela=OuterRef("pk"), revision=Moderado.Revision.PUBLICADO)
+        return self.filter(revision=Moderado.Revision.PUBLICADO, traduccion_completa=False).exclude(
+            origen=Novela.Origen.ESPANOL).filter(Q(num_lanzamientos=0) | ~Exists(vivos))
+
 
 class Novela(ConSlug, Moderado):
     campo_slug = "titulo"
@@ -316,6 +327,7 @@ class Novela(ConSlug, Moderado):
     nota_media = models.FloatField(editable=False, default=0, db_index=True)
     notas = models.PositiveIntegerField(editable=False, default=0)
     lectores = models.PositiveIntegerField(editable=False, default=0, db_index=True)
+    pedidos = models.PositiveIntegerField(editable=False, default=0, db_index=True)
     num_lanzamientos = models.PositiveIntegerField(editable=False, default=0)
     ultimo_capitulo = models.DecimalField(
         editable=False, null=True, max_digits=7, decimal_places=1
@@ -377,6 +389,7 @@ class Traduccion(models.Model):
         COMPLETA = "completa", "Completa"
         DEJADA = "dejada", "Abandonada"
         LICENCIADA = "licenciada", "Retirada por licencia"
+        PREVISTA = "prevista", "En preparación"  # aún sin capítulos: el grupo dice que la va a traducir
 
     grupo = models.ForeignKey(Grupo, models.CASCADE, related_name="traducciones")
     novela = models.ForeignKey(Novela, models.CASCADE, related_name="traducciones")
@@ -394,6 +407,31 @@ class Traduccion(models.Model):
 
     def __str__(self):
         return f"{self.novela} por {self.grupo}: {self.get_estado_display()}"
+
+
+    @classmethod
+    def en_preparacion(cls):
+        """Un anuncio de hace dos meses sin ningún capítulo ya no cuenta."""
+        return cls.objects.filter(
+            estado=cls.Estado.PREVISTA, grupo__revision=Moderado.Revision.PUBLICADO,
+            actualizado__gte=timezone.now() - timedelta(days=60)).select_related("grupo")
+
+
+class Peticion(models.Model):
+    """Un lector quiere que alguien traduzca esta novela."""
+
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, models.CASCADE, related_name="peticiones")
+    novela = models.ForeignKey(Novela, models.CASCADE, related_name="peticiones")
+    creado = models.DateTimeField(default=timezone.now)
+    cumplida = models.DateTimeField(null=True, db_index=True)
+
+    class Meta:
+        verbose_name = "petición"
+        verbose_name_plural = "peticiones"
+        constraints = [models.UniqueConstraint(fields=["usuario", "novela"], name="una_peticion_por_novela")]
+
+    def __str__(self):
+        return f"{self.usuario} pide {self.novela}"
 
 
 class LanzamientoQuerySet(models.QuerySet):
@@ -576,3 +614,32 @@ class BusquedaFallida(models.Model):
     texto = models.CharField(max_length=100, unique=True)
     veces = models.PositiveIntegerField(default=1)
     ultima = models.DateTimeField(auto_now=True)
+
+
+class Canal(models.Model):
+    """Un canal de Discord donde se anuncian capítulos: el del sitio (sin grupo) o el de un grupo.
+
+    Quien tenga la dirección puede escribir en el canal: no se vuelve a mostrar ni está en la trastienda."""
+
+    grupo = models.OneToOneField(Grupo, models.CASCADE, null=True, blank=True, related_name="canal")
+    url = models.URLField(max_length=300)
+    adultas = models.BooleanField(default=False)
+    activo = models.BooleanField(default=True)
+    fallo = models.CharField(max_length=200, blank=True)
+    ultimo = models.DateTimeField(null=True)
+
+    class Meta:
+        verbose_name = "canal de Discord"
+        verbose_name_plural = "canales de Discord"
+
+    def __str__(self):
+        return f"Discord de {self.grupo or settings.NOMBRE_SITIO}"
+
+
+class PorAnunciar(models.Model):
+    canal = models.ForeignKey(Canal, models.CASCADE, related_name="cola")
+    lanzamiento = models.ForeignKey(Lanzamiento, models.CASCADE, related_name="+")
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["canal", "lanzamiento"], name="un_anuncio_por_canal")]

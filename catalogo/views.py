@@ -6,7 +6,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Count, Exists, F, Max, OuterRef, Prefetch, Q, Subquery
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.templatetags.static import static
@@ -133,12 +133,13 @@ def explorar(request):
     orden = d.get("orden") or "lectores"
     qs = qs.order_by(*ExplorarForm.ORDENES[orden][1]).prefetch_related("generos")
     pagina = paginar(request, qs, 24)
-    if d.get("q") and not pagina.paginator.count and not _mas_filtros(d):
+    falta = "" if pagina.paginator.count or _mas_filtros(d) else d.get("q", "")
+    if falta:
         servicios.anotar_busqueda(request, d["q"])
     mas = {g.slug for g in d.get("g") or []}
     menos = {g.slug for g in d.get("gx") or []}
     return render(request, "catalogo/explorar.html", {
-        "form": form, "pagina": pagina,
+        "form": form, "pagina": pagina, "falta": falta,
         "generos": [
             (g, "si" if g.slug in mas else "no" if g.slug in menos else "")
             for g in Genero.objects.all()
@@ -272,10 +273,12 @@ def _datos_buscadores(n):
     return mark_safe(json.dumps(d, ensure_ascii=False).replace("<", "\\u003c"))
 
 
-def _ritmo(n, estados):
+def _ritmo(n, estados, preparan):
     """Cómo va la traducción en conjunto: basta un grupo activo para que siga en marcha."""
     if n.traduccion_completa:
         return "Completa"
+    if not n.num_lanzamientos:
+        return "En preparación" if preparan else "Sin empezar"
     if not estados or "activa" in estados:
         return "En marcha"
     return "En pausa" if "pausa" in estados else "Parada"
@@ -300,6 +303,8 @@ def novela(request, slug):
     como_va = dict(n.traducciones.values_list("grupo", "estado"))
     for g in grupos:
         g.como_va = Traduccion.Estado(como_va.get(g.pk, "activa"))
+    preparan = [t.grupo for t in Traduccion.en_preparacion().filter(novela=n)]
+    se_busca = Novela.objects.se_buscan().filter(pk=n.pk).exists()
     if grupo_elegido:
         lanzamientos = lanzamientos.filter(grupo__slug=grupo_elegido)
 
@@ -318,7 +323,9 @@ def novela(request, slug):
         "novela": n, "datos": _datos_buscadores(n),
         "pagina": paginar(request, lanzamientos.order_by("-capitulo", "-fecha"), 30),
         "primero": lanzamientos.order_by("capitulo", "fecha").first(),
-        "ritmo": _ritmo(n, [g.como_va for g in grupos]),
+        "ritmo": _ritmo(n, [g.como_va for g in grupos], preparan),
+        "se_busca": se_busca, "preparan": preparan, "la_pido": se_busca and request.user.is_authenticated
+        and n.peticiones.filter(usuario=request.user, cumplida=None).exists(),
         "grupos": grupos, "grupo_elegido": grupo_elegido,
         "entrada": entrada, "estados": Entrada.Estado.choices, "notas": [5, 4, 3, 2, 1],
         "resenas": resenas[:30], "mi_resena": mia,
@@ -335,6 +342,52 @@ def novela(request, slug):
     })
 
 
+# ---------- peticiones de traducción ----------
+
+def peticiones(request):
+    """Lo que los lectores quieren en español y nadie traduce."""
+    ver = request.GET.get("ver") if request.GET.get("ver") in ("nuevas", "conseguidas") else "pedidas"
+    visibles = Novela.objects.visibles(request.user).prefetch_related("generos")
+    if ver == "conseguidas":
+        qs = visibles.filter(peticiones__cumplida__isnull=False).annotate(
+            pidieron=Count("peticiones", filter=Q(peticiones__cumplida__isnull=False)),
+            lograda=Max("peticiones__cumplida")).order_by("-lograda")
+    elif ver == "nuevas":
+        qs = visibles.se_buscan().order_by("-publicada_en")
+    else:
+        qs = visibles.se_buscan().filter(pedidos__gt=0).order_by("-pedidos", "-publicada_en")
+    pagina = paginar(request, qs, 20)
+    ids = [n.pk for n in pagina]
+    preparan = {}
+    for t in Traduccion.en_preparacion().filter(novela__in=ids):
+        preparan.setdefault(t.novela_id, []).append(t.grupo)
+    pido = set(request.user.peticiones.filter(novela__in=ids, cumplida=None).values_list(
+        "novela", flat=True)) if request.user.is_authenticated else ()
+    for n in pagina:
+        n.preparan, n.la_pido = preparan.get(n.pk, []), n.pk in pido
+    return render(request, "catalogo/peticiones.html", {"pagina": pagina, "ver": ver})
+
+
+@login_required
+@require_POST
+@con_correo
+def pedir(request, slug):
+    n = publicada_o_404(slug)
+    mia = n.peticiones.filter(usuario=request.user, cumplida=None).first()
+    if mia:
+        mia.delete()
+        messages.info(request, f"Has quitado tu voto a «{n}».")
+    elif not Novela.objects.se_buscan().filter(pk=n.pk).exists():
+        messages.info(request, f"No hace falta pedirla: «{n}» ya está en español o alguien la traduce.")
+    elif servicios.supera_limite(f"pedir:{request.user.pk}", 60, 3600):
+        messages.error(request, "Has votado muchas seguidas. Espera un rato.")
+    else:
+        n.peticiones.update_or_create(
+            usuario=request.user, defaults={"cumplida": None, "creado": timezone.now()})
+        messages.success(request, f"Has pedido «{n}». Te avisaremos en cuanto salga un capítulo.")
+    return volver(request, n)
+
+
 def ir(request, pk):
     """Cuenta el clic y manda al lector a la web del grupo."""
     lan = get_object_or_404(
@@ -346,7 +399,7 @@ def ir(request, pk):
 
 
 def al_azar(request):
-    n = Novela.objects.visibles(request.user).order_by("?").first()
+    n = Novela.objects.visibles(request.user).filter(num_lanzamientos__gt=0).order_by("?").first()
     return redirect(n or "explorar")
 
 
@@ -475,6 +528,8 @@ def grupo(request, slug):
         n.como_va = como_va[n.pk].get_estado_display() if n.pk in como_va else ""
     return render(request, "catalogo/grupo.html", {
         "grupo": g, "siguiendo": _sigue(request, grupo=g), "novelas": novelas,
+        "prepara": Novela.objects.visibles(request.user).filter(
+            pk__in=Traduccion.en_preparacion().filter(grupo=g).values("novela")),
         "verificado": g.miembros.filter(responsable=True).exists(),
         "lo_llevo": request.user.is_authenticated and g.miembros.filter(usuario=request.user).exists(),
         "pagina": paginar(request, propios.select_related("novela", "grupo"), 30),
@@ -566,9 +621,14 @@ def _enviar(request, form, titulo, texto, boton, volver_a, al_publicar=None, max
 @login_required
 @con_correo
 def proponer_novela(request):
+    pide = "pedir" in request.GET
+    form = NovelaForm(request.POST or None, request.FILES or None,
+                      initial={"pido": pide, "titulo": request.GET.get("titulo", "")[:250]})
     return _enviar(
-        request, NovelaForm(request.POST or None, request.FILES or None), "Añadir una novela",
-        "Busca antes si ya está. Escribe la sinopsis con tus palabras.", "Enviar novela", "/explorar/")
+        request, form, "Pedir una traducción" if pide else "Añadir una novela",
+        "Cuanto mejor la cuentes, más votos tendrá. En «otros títulos» pon el original: así la encuentran "
+        "los grupos." if pide else "Busca antes si ya está. Escribe la sinopsis con tus palabras.",
+        "Enviar petición" if pide else "Enviar novela", "/peticiones/" if pide else "/explorar/")
 
 
 @login_required

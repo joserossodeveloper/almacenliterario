@@ -2,6 +2,7 @@
 import csv
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.db.models import Count, Sum
@@ -13,10 +14,11 @@ from django.views.decorators.http import require_POST
 from cuentas.models import Entrada, Usuario
 
 from . import importar
+from .discord import atender
 from .models import (
     Aviso, BusquedaFallida, Genero, Grupo, Lanzamiento, Novela, Resena, SolicitudGrupo, Visita,
 )
-from .permisos import apuntar, equipo
+from .permisos import apuntar, equipo, solo_dueno
 from .servicios import (
     capitulos_para_equipo, enlaces_caidos, historial_envios, resolver_solicitud, resolver_web,
 )
@@ -69,6 +71,15 @@ def panel(request):
             clics__gt=0).order_by("-clics")[:10],
         "sin_anuncios": True,
     })
+
+
+@solo_dueno
+def discord(request):
+    canal, form, hecho = atender(request)
+    if hecho:
+        return redirect("discord")
+    return render(request, "catalogo/discord.html", {
+        "canal": canal, "form": form, "privado": settings.CLAVE_PRIVADA, "sin_anuncios": True})
 
 
 @equipo

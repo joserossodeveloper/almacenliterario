@@ -3,13 +3,14 @@ from urllib.parse import urlsplit
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.utils.html import format_html
 
 from .models import (
     Aviso, EnLista, Etiqueta, Genero, Grupo, Lanzamiento, Lista, Moderado, Novela, Persona,
-    Resena, SolicitudGrupo, Traduccion, anfitrion, normalizar,
+    Peticion, Resena, SolicitudGrupo, Traduccion, anfitrion, normalizar,
 )
 
-from .servicios import avisar_grupo, recalcular_lanzamientos
+from .servicios import avisar_grupo, recalcular_lanzamientos, recien_publicado
 
 
 class Trampa(forms.Form):
@@ -40,6 +41,9 @@ class NovelaForm(Trampa, forms.ModelForm):
         label="Etiquetas", required=False, max_length=600,
         help_text="Detalles que los géneros no cubren, separados por comas: reencarnación, academia…",
     )
+    pido = forms.BooleanField(
+        label="Quiero que la traduzcan", required=False,
+        help_text="Si todavía no está en español, sale en Peticiones con tu voto.")
 
     class Meta:
         model = Novela
@@ -59,10 +63,14 @@ class NovelaForm(Trampa, forms.ModelForm):
 
     def clean_titulo(self):
         titulo = " ".join(self.cleaned_data["titulo"].split())
-        if Novela.objects.filter(titulo__iexact=titulo).exclude(
-            revision=Moderado.Revision.RECHAZADO
-        ).exists():
-            raise ValidationError("Ya hay una novela con este título, publicada o esperando revisión.")
+        igual = Novela.objects.filter(titulo__iexact=titulo).exclude(
+            revision=Moderado.Revision.RECHAZADO).order_by("-revision").first()
+        if igual and igual.revision == Moderado.Revision.PUBLICADO:
+            raise ValidationError(format_html(
+                'Ya la tenemos: <a href="{}">{}</a>. Si nadie la traduce, puedes pedirla ahí.',
+                igual.get_absolute_url(), igual))
+        if igual:
+            raise ValidationError("Alguien ya envió esta novela y está esperando revisión.")
         return titulo
 
     def clean_nombres_autores(self):
@@ -70,6 +78,12 @@ class NovelaForm(Trampa, forms.ModelForm):
 
     def clean_nombres_etiquetas(self):
         return separar(self.cleaned_data["nombres_etiquetas"], 15, 80)
+
+    def save(self, commit=True):
+        novela = super().save(commit)
+        if self.cleaned_data["pido"] and novela.origen != Novela.Origen.ESPANOL:
+            Peticion.objects.get_or_create(usuario=novela.enviado_por, novela=novela)
+        return novela
 
     def _save_m2m(self):
         super()._save_m2m()
@@ -205,6 +219,10 @@ class TraduccionForm(forms.ModelForm):
         fields = ["estado", "alias"]
         labels = {"estado": "Cómo va la traducción"}
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["estado"].choices = [c for c in Traduccion.Estado.choices if c[0] != "prevista"]
+
     def clean_alias(self):
         return ", ".join(separar(self.cleaned_data["alias"], 8, 80))
 
@@ -310,14 +328,15 @@ class LanzamientoForm(Trampa, forms.ModelForm):
                   for n in range(int(base.capitulo), hasta + 1) if n not in ya]
         if not self.usuario.publica_directo:
             nuevos = base.grupo.publica_solo(*nuevos)
-        Lanzamiento.objects.bulk_create([
+        creados = Lanzamiento.objects.bulk_create([
             Lanzamiento(**misma, capitulo=n, detalle=base.detalle, url=url,
                         fecha=base.fecha, revision=base.revision, enviado_por=base.enviado_por,
                         en_novedades=n == hasta)
             for _, n, url in nuevos])
         recalcular_lanzamientos(base.novela_id)  # bulk_create no avisa a las señales
-        if nuevos:
-            avisar_grupo(base)
+        if creados:
+            avisar_grupo(creados[-1])
+            recien_publicado(*creados)
         return base
 
 

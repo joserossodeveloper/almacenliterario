@@ -1,0 +1,6 @@
+{% load humanize %}{% if canal %}<p>{% if canal.activo %}<b class="verificado">Conectado.</b> {% if canal.ultimo %}Último aviso {{ canal.ultimo|naturaltime }}.{% else %}Todavía no se ha avisado de ningún capítulo.{% endif %}{% else %}<b class="ojo">Desconectado.</b>{% endif %}{% if canal.fallo %} {{ canal.fallo }}{% endif %}</p>
+<form method="post">{% csrf_token %}<button class="enlace peligro" name="discord" value="quitar">Dejar de avisar en Discord</button></form>{% endif %}
+<details{% if not canal or form.errors or not canal.activo %} open{% endif %}><summary>{% if canal %}Cambiar de canal{% else %}Conectar un canal{% endif %}</summary>
+<ol><li>En Discord, abre los ajustes del canal (la rueda junto a su nombre) y entra en <b>Integraciones</b>.</li><li>Pulsa <b>Webhooks</b> y después <b>Nuevo webhook</b>.</li><li>Pulsa <b>Copiar URL de webhook</b> y pégala aquí.</li></ol>
+<form method="post" class="formulario">{% csrf_token %}<input type="hidden" name="discord" value="conectar">{% include "inc/campos.html" %}<div class="acciones"><button class="boton">Conectar y probar</button></div></form>
+<p class="suave">No compartas esa dirección: quien la tenga puede escribir en tu canal. Por eso no te la volvemos a mostrar.</p></details>
